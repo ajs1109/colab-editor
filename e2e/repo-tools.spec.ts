@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto';
 import { mkdirSync, readFileSync, statSync } from 'node:fs';
 import type { Page } from '@playwright/test';
 import { joinRepository } from '../src/components/repo/room';
-import { RepoPage, toast, visit } from './support/pages';
+import { EditorPage, RepoPage, toast, visit } from './support/pages';
 import { type Account, commitFile, createAccount, createRepo, type Repo } from './support/stack';
 import { expect, test } from './support/test';
 
@@ -142,8 +142,7 @@ test('no zip of a private repository for anyone else', async ({ openAs }) => {
   await expect(own).toHaveURL(repo.path);
 });
 
-// Needs "zip" beside "files" in FILES_API, in src/utils/supabase/route-access.ts.
-test.fixme('anyone can download a public repository', async ({ page }) => {
+test('anyone can download a public repository', async ({ page }) => {
   const owner = await createAccount('giver');
   const repo = await createRepo(owner, { isPublic: true });
   const answer = await page.request.get(`/api/repo${repo.path}/zip`);
@@ -208,6 +207,30 @@ test('see who is editing, uncommitted changes and new commits', async ({ openAs 
     member.leave();
     await Promise.all([reader, writer].map(({ api }) => api.realtime.disconnect()));
   }
+});
+
+// The two pages take turns on one realtime channel.
+test('going from the repository to the editor and back is announced to others', async ({ openAs }) => {
+  const [owner, writer] = await Promise.all([createAccount('owner'), createAccount('writer')]);
+  const repo = await createRepo(owner, { files: { 'notes.txt': 'notes\n' } });
+  await addMember(owner, repo, writer, 'write');
+  const [watching, editing] = [await openAs(owner), await openAs(writer)];
+  await visit(watching, repo.path);
+  const row = watching.getByRole('listitem').filter({ hasText: 'notes.txt' });
+
+  await visit(editing, repo.path);
+  const pages = new RepoPage(editing);
+  await pages.openFile('notes.txt');
+  await pages.editLink().click();
+  await new EditorPage(editing).ready();
+  await expect(row).toContainText(`${writer.username} is editing`, { timeout: 20_000 }); // at most every 7.5 s
+
+  await commitFile(owner, repo, 'notes.txt', 'from elsewhere\n');
+  await expect(new EditorPage(editing).text()).toContainText('from elsewhere');
+
+  await editing.goBack();
+  await expect(pages.content()).toBeVisible();
+  await expect(row).not.toContainText('is editing', { timeout: 20_000 });
 });
 
 test('the page works without realtime', async ({ openAs }) => {

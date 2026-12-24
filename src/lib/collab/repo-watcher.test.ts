@@ -1,6 +1,6 @@
 import { expect, it, vi } from 'vitest';
 import { ManualClock, flushMicrotasks } from './clock';
-import { type RepoHead, RepoWatcher, loadRepoHead, parseCommitNotice } from './repo-watcher';
+import { type RepoHead, RepoWatcher, type RepoWatcherOptions, loadRepoHead, parseCommitNotice } from './repo-watcher';
 
 const PROJECT = 'AAAAAAAA-2222-3333-4444-555555555555';
 const NOTICE = {
@@ -10,46 +10,28 @@ const NOTICE = {
 function setup(loadHead = vi.fn(async (): Promise<RepoHead> => ({ commitId: 'c1', closed: false }))) {
   const clock = new ManualClock();
   const page = new EventTarget();
-  const channels: { topic: string; params: any; receive: (payload: unknown) => void; report: (status: string) => void }[] = [];
-  const client = {
-    realtime: { setAuth: async () => {}, isConnected: () => true },
-    channel(topic: string, params: unknown) {
-      const entry = { topic, params, receive: (_: unknown) => {}, report: (_: string) => {} };
-      channels.push(entry);
-      const channel: any = {
-        state: 'joined',
-        on: (_type: string, _filter: unknown, callback: (message: unknown) => void) => {
-          entry.receive = (payload) => callback({ payload });
-          return channel;
-        },
-        subscribe: (callback: (status: string) => void) => ((entry.report = callback), channel),
-      };
-      return channel;
-    },
-    removeChannel: async () => 'ok',
-  };
-  const watcher = new RepoWatcher({ client: client as any, projectId: PROJECT, loadHead, clock, page });
+  const leave = vi.fn();
+  let room!: Parameters<RepoWatcherOptions['join']>[0];
+  const join: RepoWatcherOptions['join'] = (handlers) => ((room = handlers), { leave });
+  const watcher = new RepoWatcher({ join, loadHead, clock, page });
   const commits = vi.fn();
   const heads = vi.fn();
   watcher.onCommit(commits);
   watcher.onHead(heads);
-  return { clock, page, channels, watcher, loadHead, commits, heads };
+  return { clock, page, room, leave, watcher, loadHead, commits, heads };
 }
 
-it('passes on announcements from a private channel', async () => {
-  const { channels, commits, clock } = setup();
-  await clock.advance(10);
-  expect(channels[0].topic).toBe(`repo:${PROJECT.toLowerCase()}`);
-  expect(channels[0].params.config.private).toBe(true);
-  channels[0].receive(NOTICE);
-  channels[0].receive({ something: 'else' });
+it('passes on announcements', () => {
+  const { room, commits } = setup();
+  room.onCommit(NOTICE);
+  room.onCommit({ something: 'else' });
   expect(commits.mock.calls).toEqual([[NOTICE]]);
 });
 
 it('looks for missed commits after connecting, on focus and every minute, but not too often', async () => {
-  const { channels, clock, page, loadHead, heads, watcher } = setup();
+  const { room, leave, clock, page, loadHead, heads, watcher } = setup();
   await clock.advance(10);
-  channels[0].report('SUBSCRIBED');
+  room.onConnected();
   await clock.advance(10);
   expect(heads).toHaveBeenCalledWith({ commitId: 'c1', closed: false });
 
@@ -61,6 +43,7 @@ it('looks for missed commits after connecting, on focus and every minute, but no
   expect(loadHead).toHaveBeenCalledTimes(3);
 
   watcher.close();
+  expect(leave).toHaveBeenCalledOnce();
   page.dispatchEvent(new Event('online'));
   await clock.advance(200_000);
   expect(loadHead).toHaveBeenCalledTimes(3);

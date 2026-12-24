@@ -1,5 +1,6 @@
 // Connects the open files of one repository to Supabase and to the app's API.
 
+import { type Membership, joinRepository } from '@/components/repo/room';
 import { SUPABASE_ANON_KEY, SUPABASE_URL, supabase } from '@/lib/apiClient';
 import {
   type AccessToken,
@@ -44,14 +45,14 @@ const closing = new Map<string, Promise<unknown>>();
 /** One per repository page. Any number of files can be open, but each path only once. */
 export class RepoConnection {
   private readonly watcher: RepoWatcher;
+  private room!: Membership;
   private readonly token: AccessToken;
   private readonly sessions = new Set<FileSession>();
 
   constructor(readonly repo: EditRepo) {
     this.token = watchAccessToken(supabase);
     this.watcher = new RepoWatcher({
-      client: supabase,
-      projectId: repo.projectId,
+      join: (handlers) => (this.room = joinRepository(supabase, repo.projectId, handlers)),
       loadHead: () => loadRepoHead(supabase, repo.projectId),
     });
   }
@@ -84,6 +85,8 @@ export class RepoConnection {
       },
     });
     this.sessions.add(session);
+    session.subscribe(() => this.announce());
+    this.announce();
     return session;
   }
 
@@ -91,6 +94,7 @@ export class RepoConnection {
   closeFile(session: FileSession): Promise<boolean> {
     const stored = session.destroy();
     if (!this.sessions.delete(session)) return stored;
+    this.announce();
     const key = this.key(session.path);
     const entry: Promise<unknown> = Promise.all([closing.get(key), stored]).finally(() => {
       if (closing.get(key) === entry) closing.delete(key);
@@ -121,6 +125,16 @@ export class RepoConnection {
     this.sessions.forEach((session) => void this.closeFile(session));
     this.watcher.close();
     this.token.dispose();
+  }
+
+  /** Tells people looking at the repository which file is being edited here. */
+  private announce() {
+    const { user } = this.repo;
+    const session = Array.from(this.sessions).reverse().find((open) => {
+      const { lock, gone } = open.getView();
+      return !gone && (lock === null || lock === 'opening');
+    });
+    this.room.setEditing(user && session ? { userId: user.id, path: session.path } : null);
   }
 
   private key(path: string) {
