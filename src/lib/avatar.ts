@@ -39,10 +39,11 @@ const IMAGE_HOSTS = ['avatars.githubusercontent.com', 'lh3.googleusercontent.com
 export function avatarSrc(url: string | null | undefined): string | null {
   if (!url) return null;
   try {
-    const { protocol, hostname } = new URL(url);
+    const { protocol, hostname, origin } = new URL(url);
     const own = process.env.NEXT_PUBLIC_SUPABASE_URL;
-    const allowed = IMAGE_HOSTS.includes(hostname) || (!!own && hostname === new URL(own).hostname);
-    return protocol === 'https:' && allowed ? url : null;
+    const allowed =
+      (protocol === 'https:' && IMAGE_HOSTS.includes(hostname)) || (!!own && origin === new URL(own).origin);
+    return allowed ? url : null;
   } catch {
     return null;
   }
