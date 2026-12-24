@@ -1,24 +1,17 @@
 'use client';
 
-import { Minus, Plus, X } from 'lucide-react';
-import Link from 'next/link';
+import { X } from 'lucide-react';
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import ConfirmDialog from '@/components/ConfirmDialog';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { useToast } from '@/components/ui/use-toast';
 import { type CollabUser, type CommitOutcome, type FileSessionView, describeStatus, toFileVersion } from '@/lib/collab';
-import { useCodeEditorStore } from '@/stores/useCodeEditorStore';
-import {
-  type MonacoState,
-  useFileSession,
-  useLeaveWarning,
-  useLinkWarning,
-  usePeople,
-} from '../_lib/hooks';
+import { type MonacoState, useFileSession, useLeaveWarning, usePeople } from '../_lib/hooks';
 import { listNames } from '../_lib/names';
 import type { EditRepo, LoadedFile, RepoConnection } from '../_lib/repo-connection';
-import { CodeEditor } from './CodeEditor';
+import { CodeEditor, type FileMemory } from './CodeEditor';
 import { ConflictDialog } from './ConflictDialog';
 import { GoneFile } from './GoneFile';
 import { PeopleHere } from './PeopleHere';
@@ -29,22 +22,37 @@ interface FileEditorProps {
   connection: RepoConnection | null;
   monaco: MonacoState;
   file: LoadedFile;
+  memory: FileMemory;
+  fontSize: number;
+  /** Where to show who is here: in the header of the page, which stays when files are switched. */
+  peopleSlot: HTMLElement | null;
+  /** Both false once the file is closed. */
+  onState: (state: FileEditorState) => void;
+  /** The file has another name now, and nothing would be lost by going there. */
+  onMoved: (path: string) => void;
 }
 
+export interface FileEditorState {
+  /** Has uncommitted edits, by anyone. */
+  changed: boolean;
+  /** What to ask before leaving the file, if anything. */
+  question: string | null;
+}
+
+export const NO_STATE: FileEditorState = { changed: false, question: null };
+
 /** Edits one file. Mount it with the path as its key. */
-export function FileEditor({ repo, connection, monaco, file }: FileEditorProps) {
+export function FileEditor({ repo, connection, monaco, file, memory, fontSize, peopleSlot, onState, onMoved }: FileEditorProps) {
   const open = useFileSession(connection, file);
   const session = open?.session;
   const view = open?.view;
   const { toast } = useToast();
-  const { fontSize, setFontSize } = useCodeEditorStore();
-  const [message, setMessage] = useState('');
+  const [message, setMessage] = useState(memory.message);
   const [isConfirmingDiscard, setIsConfirmingDiscard] = useState(false);
   const [isReviewing, setIsReviewing] = useState(false);
   const committedText = useMemo(() => toFileVersion(file.content, null, '').text, [file.content]);
   const errorId = useId();
 
-  const repoHref = `/${encodeURIComponent(repo.username)}/${encodeURIComponent(repo.name)}`;
   const fileName = file.path.split('/').pop()!;
   const myId = repo.user?.id;
 
@@ -52,7 +60,31 @@ export function FileEditor({ repo, connection, monaco, file }: FileEditorProps) 
   const nameOf = useCallback(({ id }: CollabUser) => people.get(id)?.name ?? 'Someone', [people]);
 
   useLeaveWarning(!!view?.unsafe);
-  useLinkWarning(!!view && losesTextOnLeaving(view));
+  const question = view ? questionBeforeLeaving(view) : null;
+  const changed = !!view?.changed;
+  useEffect(() => onState({ changed, question }), [onState, changed, question]);
+  useEffect(() => () => onState(NO_STATE), [onState]);
+  useEffect(() => void (memory.message = message), [memory, message]);
+
+  // Renamed, by someone else or in another tab. If their commit has our text, just go along.
+  const gone = view?.gone ?? null;
+  const [newPath, setNewPath] = useState<string | null>(null);
+  useEffect(() => {
+    setNewPath(null);
+    if (!gone || !connection) return;
+    let isCurrent = true;
+    connection.findRenamed(file.path).then(
+      (now) => {
+        if (!isCurrent || !now) return;
+        if (!gone.changed || toFileVersion(now.content, null, '').text === gone.text) onMoved(now.path);
+        else setNewPath(now.path);
+      },
+      () => {} // the text is there to be copied, and the file can be found by hand
+    );
+    return () => {
+      isCurrent = false;
+    };
+  }, [gone, connection, file.path, onMoved]);
 
   const report = (outcome: CommitOutcome | null) => {
     if (outcome === 'committed') {
@@ -95,28 +127,16 @@ export function FileEditor({ repo, connection, monaco, file }: FileEditorProps) 
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <div className="flex flex-wrap items-center gap-x-4 gap-y-2 border-b px-3 py-2 sm:px-4">
-        <h1 className="min-w-0 flex-1 basis-48 truncate text-sm" title={file.path}>
-          <Link href={repoHref} className="text-muted-foreground hover:text-foreground hover:underline">
-            {repo.username}/{repo.name}
-          </Link>
-          <span className="text-muted-foreground"> / </span>
-          <span className="font-semibold">{file.path}</span>
-        </h1>
-        {view && !view.gone && <PeopleHere people={view.people} known={people} myId={myId} connected={view.status.connected} />}
-        <div className="hidden items-center sm:flex" role="group" aria-label="Font size">
-          <Button variant="ghost" size="icon" className="h-8 w-8" aria-label="Smaller text" disabled={fontSize <= 12} onClick={() => setFontSize(fontSize - 1)}>
-            <Minus className="h-4 w-4" aria-hidden />
-          </Button>
-          <span className="w-6 text-center text-xs text-muted-foreground">{fontSize}</span>
-          <Button variant="ghost" size="icon" className="h-8 w-8" aria-label="Larger text" disabled={fontSize >= 24} onClick={() => setFontSize(fontSize + 1)}>
-            <Plus className="h-4 w-4" aria-hidden />
-          </Button>
-        </div>
-      </div>
+      {peopleSlot &&
+        view &&
+        !gone &&
+        createPortal(
+          <PeopleHere people={view.people} known={people} myId={myId} connected={view.status.connected} />,
+          peopleSlot
+        )}
 
-      {view?.gone ? (
-        <GoneFile path={file.path} gone={view.gone} repoHref={repoHref} />
+      {gone ? (
+        <GoneFile path={file.path} gone={gone} repo={repo} newPath={newPath} />
       ) : (
         <>
           <div className="flex flex-wrap items-center gap-x-4 gap-y-2 border-b bg-muted/40 px-3 py-2 sm:px-4">
@@ -190,6 +210,7 @@ export function FileEditor({ repo, connection, monaco, file }: FileEditorProps) 
             path={file.path}
             fallbackText={committedText}
             fontSize={fontSize}
+            memory={memory}
             nameOf={nameOf}
           />
         </>
@@ -220,10 +241,16 @@ export function FileEditor({ repo, connection, monaco, file }: FileEditorProps) 
   );
 }
 
-/** Going to another page stores the last edits, unless they can't be stored at the moment. */
-function losesTextOnLeaving({ unsafe, status, conflict, gone }: FileSessionView) {
+/**
+ * Leaving a file stores its last edits, so there is nothing to ask, unless they can't be stored
+ * at the moment or there is text that only this tab has.
+ */
+function questionBeforeLeaving({ unsafe, status, conflict, gone, committing }: FileSessionView): string | null {
+  if (committing) return 'The commit isn’t finished, and you wouldn’t see whether it worked. Leave this file anyway?';
   const isStuck = status.state === 'offline' || status.state === 'error';
-  return unsafe && (isStuck || !!conflict || !!gone?.changed);
+  return unsafe && (isStuck || !!conflict || !!gone?.changed)
+    ? 'Some of your edits aren’t saved and would be lost. Leave this file anyway?'
+    : null;
 }
 
 function Notice({ tone, id, children }: { tone: 'error' | 'warning'; id?: string; children: React.ReactNode }) {

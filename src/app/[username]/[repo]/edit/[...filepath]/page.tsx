@@ -1,18 +1,32 @@
+import type { Metadata } from 'next';
 import { notFound } from 'next/navigation';
 import { decodeParam, openRepo, orNotFound } from '@/server/access';
 import type { File as RepoFile } from '@/types/project';
 import { getFileAtLatestCommit, normalizePath } from '@/utils/supabase/repo-files';
 import EditPage from '../_components/EditPage';
+import { editTitle } from '../_lib/names';
 
-export default async function FileEditPage({
-  params,
-}: {
+interface PageProps {
   params: Promise<{ username: string; repo: string; filepath: string[] }>;
-}) {
-  const { filepath, ...names } = await params;
-  const username = decodeParam(names.username);
-  const repo = decodeParam(names.repo);
-  const path = normalizePath(filepath.map(decodeParam).join('/'));
+}
+
+async function readParams(params: PageProps['params']) {
+  const { username, repo, filepath } = await params;
+  return {
+    username: decodeParam(username),
+    repo: decodeParam(repo),
+    path: normalizePath(filepath.map(decodeParam).join('/')),
+  };
+}
+
+export async function generateMetadata({ params }: PageProps): Promise<Metadata> {
+  const { username, repo, path } = await readParams(params);
+  // Absolute, because EditPage sets the same title when another file is opened.
+  return { title: { absolute: editTitle(path, { username, name: repo }) } };
+}
+
+export default async function FileEditPage({ params }: PageProps) {
+  const { username, repo, path } = await readParams(params);
   const { supabase, access } = await orNotFound(openRepo(username, repo));
 
   const [file, project, profile] = await Promise.all([

@@ -93,6 +93,15 @@ export interface TextEditor {
   replaceText(text: string): void;
 }
 
+export interface TakenDraft {
+  /** As it goes into a commit. */
+  content: string;
+  /** How much of the draft that is. */
+  doc: CommittedDraft;
+  /** Who has uncommitted edits in it. */
+  editors: Person[];
+}
+
 const REOPEN_DELAY = 5_000;
 const MAX_SEED_RETRIES = 3;
 const LOADING: CollabStatus = { state: 'loading', connected: false, unsaved: false, error: null };
@@ -183,6 +192,25 @@ export class FileSession {
       this.committing = false;
       this.publish();
     }
+  }
+
+  /**
+   * The draft as it is in the store, for a commit that is put together elsewhere, such as a
+   * rename: `doc` goes into its list of drafts. Null if there is none that this user could save.
+   */
+  takeDraft(): Promise<TakenDraft | null> {
+    return this.serial(async () => {
+      if (this.destroyed || !this.provider?.isReady || this.lock) return null;
+      const editors = await this.options.loadEditors().catch(() => this.changedBy);
+      const { provider } = this;
+      if (!(await provider?.flush()) || !provider?.isReady) {
+        throw new Error(`The latest edits of ${this.options.path} couldn’t be stored. Try again in a moment.`);
+      }
+      // Together, as in runCommit().
+      const text = provider.text.toString();
+      const doc = { path: this.options.path, ...provider.cursor! };
+      return { content: toFileContent(text, this.base), doc, editors };
+    });
   }
 
   /** Goes back to the last commit, for everyone. The user can undo it. */

@@ -272,6 +272,36 @@ it('keeps the line endings of the lines that nobody touched', async () => {
   expect(repo.content).toBe('one\r\nnew\r\nxtwo\r\nthree\r\n');
 });
 
+describe('taking the draft for a commit made elsewhere', () => {
+  it('stores the last edits first, and says how much of the draft the text is', async () => {
+    const repo = new FakeRepo('one\r\ntwo\r\n');
+    const loadEditors = async () => [{ id: 'bob', name: 'bob', avatar: null }];
+    const [a, b] = [repo.open('ada', { loadEditors }), repo.open('bob')];
+    await repo.clock.advance(1_000);
+    b.type('b');
+    await repo.clock.advance(200);
+    a.type('a');
+    const draft = await repo.settle(a.session.takeDraft());
+    expect(draft).toEqual({
+      content: 'abone\r\ntwo\r\n',
+      doc: { path: PATH, generation: repo.server.open(null)!.generation, seq: repo.server.open(null)!.seq },
+      editors: [{ id: 'bob', name: 'bob', avatar: null }],
+    });
+    expect(a.view()).toMatchObject({ unsafe: false, committing: false });
+  });
+
+  it('fails if they cannot be stored, and gives nothing to someone who may not save it', async () => {
+    const repo = new FakeRepo();
+    const [a, reader] = [repo.open('ada'), repo.open('rita', { canWrite: false })];
+    await repo.clock.advance(1_000);
+    expect(await repo.settle(reader.session.takeDraft())).toBeNull();
+    a.type('a');
+    a.stores[0].mode = 'fail';
+    const taken = a.session.takeDraft().catch((error: Error) => error.message);
+    expect(await repo.settle(taken)).toMatch(/couldn’t be stored/);
+  });
+});
+
 describe('a commit from elsewhere', () => {
   it('replaces an unchanged file without asking', async () => {
     const repo = new FakeRepo();

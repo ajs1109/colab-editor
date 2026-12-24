@@ -1,19 +1,24 @@
 import { loader } from '@monaco-editor/react';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import type * as Monaco from 'monaco-editor';
-import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { defineMonacoThemes } from '@/constants/editor-theme';
 import { supabase } from '@/lib/apiClient';
 import type { FileSession, FileSessionView, Person } from '@/lib/collab';
+import { EMPTY_LIST, type FileListView } from './file-list';
 import { type EditRepo, type LoadedFile, RepoConnection } from './repo-connection';
 
-/** The connection for a repository page. Null until the page runs in the browser. */
-export function useRepoConnection(repo: EditRepo): RepoConnection | null {
+/**
+ * The connection for a repository page. Null until the page runs in the browser. `commitId` is
+ * the latest commit that the page knows of; it is only read at the start.
+ */
+export function useRepoConnection(repo: EditRepo, commitId: string): RepoConnection | null {
   const [connection, setConnection] = useState<RepoConnection | null>(null);
+  const start = useRef(commitId);
   // The server makes a new object for every render of the page.
   const key = JSON.stringify(repo);
   useEffect(() => {
-    const next = new RepoConnection(JSON.parse(key));
+    const next = new RepoConnection(JSON.parse(key), start.current);
     setConnection(next);
     return () => {
       setConnection(null);
@@ -21,6 +26,13 @@ export function useRepoConnection(repo: EditRepo): RepoConnection | null {
     };
   }, [key]);
   return connection;
+}
+
+/** The files of the latest commit. */
+export function useFileList(connection: RepoConnection | null): FileListView {
+  const files = connection?.files;
+  const subscribe = useCallback((callback: () => void) => files?.subscribe(callback) ?? (() => {}), [files]);
+  return useSyncExternalStore(subscribe, () => files?.getView() ?? EMPTY_LIST, () => EMPTY_LIST);
 }
 
 export interface OpenFile {
@@ -100,29 +112,12 @@ export function useMonaco(): MonacoState {
   return state;
 }
 
-/** Asks before leaving the page, by any way, while something would be lost. */
+/** Asks before closing or reloading the page while something would be lost. */
 export function useLeaveWarning(unsafe: boolean) {
   useEffect(() => {
     if (!unsafe) return;
     const onUnload = (event: BeforeUnloadEvent) => event.preventDefault();
     window.addEventListener('beforeunload', onUnload);
     return () => window.removeEventListener('beforeunload', onUnload);
-  }, [unsafe]);
-}
-
-/** The same for links inside the app, which don't unload the page. */
-export function useLinkWarning(unsafe: boolean) {
-  useEffect(() => {
-    if (!unsafe) return;
-    const onClick = (event: MouseEvent) => {
-      const link = event.target instanceof Element ? event.target.closest('a[href]') : null;
-      if (!link || event.button || event.metaKey || event.ctrlKey || event.shiftKey) return;
-      if (link.getAttribute('target') === '_blank' || link.hasAttribute('download')) return;
-      if (window.confirm('Some of your edits aren’t saved and would be lost. Leave this file anyway?')) return;
-      event.preventDefault();
-      event.stopPropagation();
-    };
-    document.addEventListener('click', onClick, true);
-    return () => document.removeEventListener('click', onClick, true);
   }, [unsafe]);
 }
