@@ -36,44 +36,37 @@ export const Header = ({ className }: HeaderProps) => {
   useEffect(() => {
     if (!isHydrated) return;
 
-    // Get initial session
-    const initializeAuth = async () => {
-      const { data: { session } } = await supabase.auth.getSession();
-      const authUser = session?.user ?? null;
+    let currentId: string | null = null;
+    const showUser = async (authUser: User | null) => {
+      currentId = authUser?.id ?? null;
       setUser(authUser);
-      
-      if (authUser) {
-        try {
-          const userData = await users.getUser(authUser.id);
-          setIUser(userData);
-        } catch (error) {
-          console.error('Error fetching user data:', error);
-        }
+      if (!authUser) return;
+      try {
+        const profile = await users.getUser(authUser.id);
+        if (currentId !== authUser.id) return; // signed out or switched meanwhile
+        // Email comes from the session; the users table doesn't give it out.
+        setIUser(profile && { ...profile, email: authUser.email ?? '' });
+      } catch (error) {
+        console.error('Error fetching user data:', error);
       }
-      
-      setIsLoading(false);
     };
 
-    initializeAuth();
+    // Get initial session
+    supabase.auth
+      .getSession()
+      .then(({ data: { session } }) => showUser(session?.user ?? null))
+      .finally(() => setIsLoading(false));
 
-    // Listen for auth changes
+    // Listen for auth changes. Not an async callback: supabase-js waits for the result
+    // while holding its session lock, which the profile query needs as well.
     const {
       data: { subscription },
-    } = supabase.auth.onAuthStateChange(async (_event, session) => {
-      const authUser = session?.user ?? null;
-      setUser(authUser);
-
+    } = supabase.auth.onAuthStateChange((_event, session) => {
       if (!session) {
         useAccessStore.getState().reset(); // Reset when session ends
         setIUser(null); // Clear user store
-      } else if (authUser) {
-        try {
-          const userData = await users.getUser(authUser.id);
-          setIUser(userData);
-        } catch (error) {
-          console.error('Error fetching user data:', error);
-        }
       }
+      void showUser(session?.user ?? null);
     });
 
     return () => subscription.unsubscribe();

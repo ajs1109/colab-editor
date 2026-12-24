@@ -30,10 +30,3 @@ interface IProject {
   updated_at: Date;
   closed: boolean;
 }
-
-type ProjectWithOptions = {
-  name: string;
-  description: string;
-  readme: string;
-  is_public: boolean;
-};

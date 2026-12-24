@@ -52,9 +52,6 @@ export function CommitDetails({
                 <span className="font-medium text-foreground">
                   {commit.committer?.name || 'Unknown'}
                 </span>
-                {commit.committer?.email && (
-                  <span className="ml-1">&lt;{commit.committer.email}&gt;</span>
-                )}
               </div>
               <div className="flex items-center">
                 <Icons.calendar className="h-4 w-4 mr-1" />

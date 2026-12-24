@@ -1,85 +1,25 @@
 import { createClient } from '../lib/apiClient';
-import type { User } from '@supabase/supabase-js';
+import { PUBLIC_USER_COLUMNS, type IUser, type PublicUser } from '@/types/user';
+
+export type { IUser, PublicUser };
 
 const supabase = createClient();
 
-export interface IUserLink {
-  id: string;
-  label: string;
-  url: string;
-}
-
-export interface IUser {
-  id: string;
-  email: string;
-  name: string;
-  description: string;
-  avatar: string;
-  created_at: Date;
-  updated_at: Date;
-  links: IUserLink[];
-  provider: 'google' | 'github' | 'email';
-}
-
 export const users = {
-  async getUser(id: string) {
+  async getUser(id: string): Promise<PublicUser | null> {
     const { data, error } = await supabase
       .from('users')
-      .select('*')
+      .select(PUBLIC_USER_COLUMNS)
       .eq('id', id)
-      .single();
+      .maybeSingle();
 
     if (error) throw error;
-    return data as IUser | null;
-  },
-
-  async createUser(user: Partial<IUser>) {
-    const { data, error } = await supabase
-      .from('users')
-      .insert([user])
-      .select()
-      .single();
-
-    if (error) throw error;
-    return data as IUser;
-  },
-
-  async captureUserDetails(authUser: User) {
-    // Check if user already exists
-    const existingUser = await this.getUser(authUser.id).catch(() => null);
-    if (existingUser) return existingUser;
-
-    // Extract provider
-    const provider = authUser.app_metadata.provider as IUser['provider'];
-
-    // Create new user
-    const newUser: Partial<IUser> = {
-      id: authUser.id,
-      email: authUser.email!,
-      avatar: authUser.user_metadata.avatar_url || '',
-      description: '',
-      provider,
-      links: [],
-    };
-
-    return await this.createUser(newUser);
-  },
-
-  async updateUser(id: string, updates: Partial<IUser>) {
-    const { data, error } = await supabase
-      .from('users')
-      .update(updates)
-      .eq('id', id)
-      .select()
-      .single();
-
-    if (error) throw error;
-    return data as IUser;
+    return data as unknown as PublicUser | null;
   },
 
   async updateProfile(
     userId: string,
-    updates: Partial<Omit<IUser, 'id' | 'email' | 'provider'>>
+    updates: Partial<Pick<IUser, 'name' | 'description' | 'avatar' | 'links'>>
   ) {
     const { error } = await supabase
       .from('users')
