@@ -1,15 +1,18 @@
 'use client';
 
 import * as DialogPrimitive from '@radix-ui/react-dialog';
-import { FolderTree, Minus, PanelLeft, Plus } from 'lucide-react';
+import { FolderTree, Minus, PanelLeft, Plus, Search } from 'lucide-react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { type Person, activityByPath, whoEdits } from '@/components/repo/activity';
 import { FileActionDialog } from '@/components/repo/FileActionDialog';
+import { FileFinder, useFileFinderShortcut } from '@/components/repo/FileFinder';
 import { editHref, repoHref } from '@/components/repo/paths';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogOverlay, DialogPortal, DialogTrigger } from '@/components/ui/dialog';
 import { useToast } from '@/components/ui/use-toast';
+import { cn } from '@/lib/utils';
 import { useCodeEditorStore } from '@/stores/useCodeEditorStore';
 import { useFileList, useMonaco, useRepoConnection } from '../_lib/hooks';
 import { editTitle, pathFromEditUrl } from '../_lib/names';
@@ -25,13 +28,20 @@ import { LostEditsDialog } from './LostEditsDialog';
 
 const SIDEBAR_KEY = 'editor-files';
 
+interface EditPageProps {
+  repo: EditRepo;
+  file: LoadedFile;
+  /** Everyone who can edit the files. */
+  writers: Person[];
+}
+
 /**
  * The editor for one repository: its files, and one of them open. The address says which one, so
  * that Back, Forward and reloading work. `file` is the one that the page was loaded with; others
  * are loaded here. Everything about a single file is in FileEditor, which is mounted per path:
  * leaving a file stores its last edits, and opening it again waits for that.
  */
-export default function EditPage({ repo, file }: { repo: EditRepo; file: LoadedFile }) {
+export default function EditPage({ repo, file, writers }: EditPageProps) {
   const connection = useRepoConnection(repo, file.commitId);
   const monaco = useMonaco();
   const list = useFileList(connection);
@@ -50,6 +60,7 @@ export default function EditPage({ repo, file }: { repo: EditRepo; file: LoadedF
   const [isDrawerOpen, setIsDrawerOpen] = useState(false);
   const [openFolders, setOpenFolders] = useState<ReadonlySet<string>>(() => new Set(foldersAbove(path)));
   const [action, setAction] = useState<TreeAction | null>(null);
+  const [isFinding, setIsFinding] = useState(false);
   const [lost, setLost] = useState<LostEdits | null>(null);
   const treeHandle = useRef<FileTreeHandle | null>(null);
 
@@ -128,34 +139,47 @@ export default function EditPage({ repo, file }: { repo: EditRepo; file: LoadedF
     else followTo(moved(open, entry.path, newPath!));
   };
 
+  const { entries } = list;
+  const myId = repo.user?.id;
+  const editing = useMemo(
+    () => whoEdits(list.claims.filter(({ userId }) => userId !== myId), writers, entries ?? []),
+    [list.claims, myId, writers, entries]
+  );
   // What the open file says about itself is newer than what the database was last asked.
   const drafts = useMemo(() => {
-    const isOpen = state.status === 'open';
-    if (!isOpen || list.drafts.has(path) === editorState.changed) return list.drafts;
-    const next = new Map(list.drafts);
-    if (editorState.changed) next.set(path, []);
-    else next.delete(path);
-    return next;
+    const isListed = list.drafts.some((draft) => draft.path === path);
+    if (state.status !== 'open' || isListed === editorState.changed) return list.drafts;
+    return editorState.changed ? [...list.drafts, { path, editors: [] }] : list.drafts.filter((draft) => draft.path !== path);
   }, [list.drafts, path, state.status, editorState.changed]);
 
-  const canChange = repo.canWrite && !(list.closed ?? repo.closed) && !!list.entries;
+  const filePaths = useMemo(
+    () => (entries ?? []).flatMap((entry) => (entry.type === 'file' ? [entry.path] : [])).sort((a, b) => a.localeCompare(b)),
+    [entries]
+  );
+  const find = () => {
+    setIsDrawerOpen(false);
+    setIsFinding(true);
+  };
+  useFileFinderShortcut(find, filePaths.length > 0);
+
+  const canChange = repo.canWrite && !(list.closed ?? repo.closed) && !!entries;
   const panel = {
     list,
-    tree: useMemo(() => buildTree(list.entries ?? []), [list.entries]),
+    tree: useMemo(() => buildTree(entries ?? []), [entries]),
     open: openFolders,
     onToggle: toggleFolder,
     current: path,
-    drafts,
-    myId: repo.user?.id,
+    activity: useMemo(() => activityByPath(editing, drafts), [editing, drafts]),
     hrefFor,
     onOpenFile: openFile,
     onAction: canChange ? setAction : undefined,
+    onFind: find,
     onRetry: () => connection?.files.retry(),
     treeHandle,
   };
 
   const memoryOf = (target: string) => {
-    const memory = memories.current.get(target) ?? { message: '', place: null, takeFocus: false };
+    const memory = memories.current.get(target) ?? { message: '', place: null, takeFocus: false, editor: null };
     memories.current.set(target, memory);
     return memory;
   };
@@ -163,9 +187,6 @@ export default function EditPage({ repo, file }: { repo: EditRepo; file: LoadedF
   return (
     // The header of the app takes 4rem.
     <main className="flex h-[calc(100dvh-4rem)] min-h-[26rem]">
-      {/* The file finder (Ctrl/Cmd+P) goes here. Its paths are those of type 'file' in
-          `list.entries` (null while loading), and its onSelect is `openFile`. */}
-
       {isSidebarOpen && (
         <nav id="editor-files" aria-label="Files" className="hidden w-64 shrink-0 flex-col border-r bg-muted/20 md:flex lg:w-72">
           <FilesPanel {...panel} />
@@ -204,6 +225,17 @@ export default function EditPage({ repo, file }: { repo: EditRepo; file: LoadedF
               </DialogPrimitive.Content>
             </DialogPortal>
           </Dialog>
+
+          <Button
+            variant="ghost"
+            size="icon"
+            className={cn('h-9 w-9 shrink-0', isSidebarOpen && 'md:hidden')}
+            aria-label="Go to file"
+            title="Go to file (Ctrl/Cmd+P)"
+            onClick={find}
+          >
+            <Search className="h-4 w-4" aria-hidden />
+          </Button>
 
           <h1 className="min-w-0 flex-1 basis-40 truncate text-sm" title={path}>
             <Link href={repoHref(ref)} className="text-muted-foreground hover:text-foreground hover:underline">
@@ -265,6 +297,18 @@ export default function EditPage({ repo, file }: { repo: EditRepo; file: LoadedF
         )}
       </div>
 
+      <FileFinder
+        open={isFinding}
+        onOpenChange={setIsFinding}
+        paths={filePaths}
+        onSelect={openFile}
+        onSelected={() => {
+          // Still being loaded, unless it was open already or the user chose to stay.
+          const memory = memoryOf(pathFromEditUrl(window.location.pathname));
+          if (memory.editor) memory.editor.focus();
+          else memory.takeFocus = true;
+        }}
+      />
       <FileActionDialog
         repo={ref}
         action={action?.kind === 'create' ? action : null}
@@ -283,7 +327,7 @@ export default function EditPage({ repo, file }: { repo: EditRepo; file: LoadedF
         change={action && action.kind !== 'create' ? action : null}
         editedHere={action && action.kind !== 'create' && editorState.changed && isWithin(path, action.entry.path) ? path : null}
         drafts={list.drafts}
-        myId={repo.user?.id}
+        myId={myId}
         onClose={() => setAction(null)}
         onDone={onChanged}
         returnFocus={() => treeHandle.current?.focus()}

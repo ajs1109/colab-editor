@@ -14,7 +14,7 @@ const APP_SEGMENTS = [
   'new-project', 'invites', 'u', '_next',
 ];
 const REPO_PAGE = /^\/([^/]+)\/[^/]+(\/commits|\/commit\/[^/]+|\/(edit|tree)\/.+)?$/;
-const FILES_API = /^\/api\/repo\/[^/]+\/[^/]+\/files$/;
+const FILES_API = /^\/api\/repo\/[^/]+\/[^/]+\/(files|zip)$/;
 
 export type RouteDecision =
   | { action: 'next' }

@@ -1,7 +1,7 @@
 'use client';
 
 import { File as FileIcon, Folder, FolderOpen, MoreHorizontal, Plus, RefreshCw, Search } from 'lucide-react';
-import { type MouseEvent, type ReactNode, useDeferredValue, useMemo, useState } from 'react';
+import { type MouseEvent, type ReactNode, useMemo } from 'react';
 import { Button } from '@/components/ui/button';
 import {
   DropdownMenu,
@@ -9,13 +9,13 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
-import { Input } from '@/components/ui/input';
 import { cn } from '@/lib/utils';
 import type { File as RepoFile } from '@/types/project';
+import type { Activity } from './activity';
 import type { FileAction } from './FileActionDialog';
-import { childrenOf, formatSize, parentOf, searchFiles } from './paths';
-
-const MAX_RESULTS = 100;
+import { useFileFinderKeys } from './FileFinder';
+import { EntryActivity } from './LiveActivity';
+import { childrenOf, formatSize, parentOf } from './paths';
 
 interface FileExplorerProps {
   files: RepoFile[];
@@ -25,6 +25,12 @@ interface FileExplorerProps {
   selectedPath?: string;
   hrefFor: (path: string) => string;
   onOpen: (path: string) => void;
+  /** Opens the dialog to go to any file of the repository. */
+  onFind: () => void;
+  /** Who is doing what, by path. */
+  activity?: Map<string, Activity>;
+  /** More controls for the bar at the top. */
+  tools?: ReactNode;
   /** Leave out for a read-only explorer. */
   onAction?: (action: FileAction) => void;
   onRefresh?: () => void;
@@ -40,47 +46,40 @@ export function FileExplorer({
   selectedPath,
   hrefFor,
   onOpen,
+  onFind,
+  activity,
+  tools,
   onAction,
   onRefresh,
   isRefreshing = false,
   compact = false,
   className,
 }: FileExplorerProps) {
-  const [filter, setFilter] = useState('');
-  const query = useDeferredValue(filter.trim());
-  const found = useMemo(() => (query ? searchFiles(files, query) : null), [files, query]);
-  const shown = useMemo(
-    () => found?.slice(0, MAX_RESULTS) ?? childrenOf(files, folder),
-    [found, files, folder]
-  );
-
-  const open = (path: string) => {
-    setFilter('');
-    onOpen(path);
-  };
+  const shown = useMemo(() => childrenOf(files, folder), [files, folder]);
+  const keys = useFileFinderKeys();
 
   return (
     <section aria-label="Files" className={cn('min-w-0 rounded-lg border bg-card', className)}>
-      <div className="flex items-center gap-2 border-b p-2">
-        <div className="relative min-w-0 flex-1">
-          <Search className="pointer-events-none absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" aria-hidden />
-          <Input
-            type="search"
-            aria-label="Find a file by name"
-            placeholder="Find a file"
-            className="h-9 bg-background pl-8 text-base dark:bg-background sm:text-sm"
-            autoComplete="off"
-            value={filter}
-            onChange={(event) => setFilter(event.target.value)}
-            onKeyDown={(event) => {
-              if (event.key === 'Escape') setFilter('');
-              if (event.key === 'Enter' && filter.trim()) {
-                const first = searchFiles(files, filter)[0];
-                if (first) open(first.path);
-              }
-            }}
-          />
-        </div>
+      <div className={cn('flex items-center justify-end gap-2 border-b p-2', !compact && 'flex-wrap sm:flex-nowrap')}>
+        <button
+          type="button"
+          onClick={onFind}
+          className={cn(
+            'flex h-9 min-w-0 flex-1 items-center gap-2 rounded-md border border-input bg-background px-2.5 text-sm text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring',
+            // A line of its own on phones
+            !compact && 'basis-full sm:max-w-sm sm:basis-0'
+          )}
+        >
+          <Search className="h-4 w-4 shrink-0" aria-hidden />
+          <span className="truncate">Go to file</span>
+          {keys && (
+            <kbd className="ml-auto hidden shrink-0 rounded border px-1.5 font-sans text-xs sm:block" aria-hidden>
+              {keys}
+            </kbd>
+          )}
+        </button>
+        {!compact && <span className="hidden flex-1 sm:block" />}
+        {tools}
         {onRefresh && (
           <Button variant="ghost" size="icon" className="h-9 w-9 shrink-0" onClick={onRefresh} disabled={isRefreshing}>
             <RefreshCw className={cn('h-4 w-4', isRefreshing && 'animate-spin')} aria-hidden />
@@ -109,15 +108,11 @@ export function FileExplorer({
         )}
       </div>
 
-      <p className="sr-only" role="status">
-        {found && `${found.length} ${found.length === 1 ? 'match' : 'matches'}`}
-      </p>
-
-      {shown.length || (folder && !found) ? (
+      {(shown.length > 0 || folder) && (
         <ul className="list-none divide-y">
-          {folder && !found && (
+          {folder && (
             <li className="relative flex items-center hover:bg-muted/50">
-              <EntryLink href={hrefFor(parentOf(folder))} onOpen={() => open(parentOf(folder))}>
+              <EntryLink href={hrefFor(parentOf(folder))} onOpen={() => onOpen(parentOf(folder))}>
                 <FolderOpen className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden />
                 <span aria-hidden>..</span>
                 <span className="sr-only">Parent folder</span>
@@ -134,7 +129,7 @@ export function FileExplorer({
             >
               <EntryLink
                 href={hrefFor(file.path)}
-                onOpen={() => open(file.path)}
+                onOpen={() => onOpen(file.path)}
                 isCurrent={file.path === selectedPath}
               >
                 {file.type === 'dir' ? (
@@ -142,10 +137,7 @@ export function FileExplorer({
                 ) : (
                   <FileIcon className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden />
                 )}
-                <span className={cn('min-w-0 flex-1', found ? '[overflow-wrap:anywhere]' : 'truncate')} title={file.path}>
-                  {found && parentOf(file.path) && (
-                    <span className="text-muted-foreground">{parentOf(file.path)}/</span>
-                  )}
+                <span className="min-w-0 flex-1 truncate" title={file.path}>
                   {file.name}
                   {file.type === 'dir' && <span className="sr-only"> (folder)</span>}
                 </span>
@@ -155,6 +147,9 @@ export function FileExplorer({
                   </span>
                 )}
               </EntryLink>
+              {activity?.has(file.path) && (
+                <EntryActivity activity={activity.get(file.path)!} isFolder={file.type === 'dir'} compact={compact} />
+              )}
               {onAction && (
                 <DropdownMenu>
                   <DropdownMenuTrigger asChild>
@@ -177,16 +172,11 @@ export function FileExplorer({
             </li>
           ))}
         </ul>
-      ) : null}
+      )}
 
       {!shown.length && (
-        <p className={cn('p-6 text-center text-sm text-muted-foreground', folder && !found && 'border-t')}>
-          {found ? `No file matches “${query}”` : 'This folder is empty'}
-        </p>
-      )}
-      {found && found.length > MAX_RESULTS && (
-        <p className="border-t p-3 text-center text-xs text-muted-foreground">
-          The first {MAX_RESULTS} of {found.length} matches. Type more to narrow them down.
+        <p className={cn('p-6 text-center text-sm text-muted-foreground', folder && 'border-t')}>
+          This folder is empty
         </p>
       )}
     </section>

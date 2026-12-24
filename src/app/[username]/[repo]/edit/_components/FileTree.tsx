@@ -9,16 +9,16 @@ import {
   useRef,
   useState,
 } from 'react';
+import type { Activity } from '@/components/repo/activity';
 import { followInPage } from '@/components/repo/FileExplorer';
+import { EntryActivity } from '@/components/repo/LiveActivity';
 import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
-import type { Person } from '@/lib/collab';
 import { cn } from '@/lib/utils';
-import { listNames } from '../_lib/names';
 import { ASKS_ITSELF } from '../_lib/navigation';
 import { type Tree, type TreeEntry, type TreeRow, findByTyping, folderOf, foldersAbove, rowsShifted, visibleRows } from '../_lib/tree';
 
@@ -39,9 +39,8 @@ interface FileTreeProps {
   onToggle: (folder: string, isOpen: boolean) => void;
   /** The file in the editor. */
   current: string;
-  /** Files with uncommitted live edits, and by whom. */
-  drafts: ReadonlyMap<string, Person[]>;
-  myId?: string;
+  /** Uncommitted edits, and who else is editing, by path; for folders of what is in them. */
+  activity: ReadonlyMap<string, Activity>;
   hrefFor: (path: string) => string;
   onOpenFile: (path: string) => void;
   /** Leave out if nothing can be changed. */
@@ -58,10 +57,9 @@ const MAX_INDENT = 10;
  * The ARIA tree pattern. Only the rows in view are in the page, so that thousands of files are no
  * problem. They all have the same height, which makes their places easy to work out.
  */
-export function FileTree({ handle, tree, open, onToggle, current, drafts, myId, hrefFor, onOpenFile, onAction, roomy }: FileTreeProps) {
+export function FileTree({ handle, tree, open, onToggle, current, activity, hrefFor, onOpenFile, onAction, roomy }: FileTreeProps) {
   const rowHeight = roomy ? 44 : 28;
   const rows = useMemo(() => visibleRows(tree, open), [tree, open]);
-  const changedFolders = useMemo(() => new Set(Array.from(drafts.keys()).flatMap(foldersAbove)), [drafts]);
 
   const scroller = useRef<HTMLDivElement>(null);
   const [view, setView] = useState({ first: 0, count: 0 });
@@ -219,9 +217,8 @@ export function FileTree({ handle, tree, open, onToggle, current, drafts, myId, 
             const row = rows[index];
             const isFile = row.type === 'file';
             const Row = isFile ? 'a' : 'div';
-            const editors = drafts.get(row.path);
-            const hasDraft = isFile ? !!editors : !row.isOpen && changedFolders.has(row.path);
-            const label = editors?.length ? `Uncommitted edits by ${listNames(editors, myId)}` : 'Uncommitted edits';
+            // An open folder shows it at the files themselves.
+            const going = row.isOpen ? undefined : activity.get(row.path);
             return (
               <Row
                 key={row.path}
@@ -235,7 +232,7 @@ export function FileTree({ handle, tree, open, onToggle, current, drafts, myId, 
                 aria-expanded={isFile ? undefined : row.isOpen}
                 aria-current={row.path === current ? 'page' : undefined}
                 tabIndex={index === activeIndex ? 0 : -1}
-                title={hasDraft ? `${row.path}\n${label}` : row.path}
+                title={row.path}
                 onFocus={() => setActivePath(row.path)}
                 onPointerEnter={() => setHovered(row.path)}
                 {...(isFile
@@ -265,12 +262,7 @@ export function FileTree({ handle, tree, open, onToggle, current, drafts, myId, 
                 />
                 <Icon row={row} />
                 <span className="min-w-0 flex-1 truncate">{row.name}</span>
-                {hasDraft && (
-                  <>
-                    <span className="size-2 shrink-0 rounded-full bg-amber-500" aria-hidden />
-                    <span className="sr-only">, uncommitted edits</span>
-                  </>
-                )}
+                {going && <EntryActivity activity={going} isFolder={!isFile} compact />}
               </Row>
             );
           })}

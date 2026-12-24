@@ -1,6 +1,8 @@
 // The files and folders of the latest commit, kept up to date while the page is open.
 
-import type { Person, RepoFeed } from '@/lib/collab';
+import type { Draft } from '@/components/repo/activity';
+import type { Editing } from '@/components/repo/room';
+import type { RepoFeed } from '@/lib/collab';
 import { type Clock, systemClock } from '@/lib/collab/clock';
 import type { TreeEntry } from './tree';
 
@@ -21,7 +23,9 @@ export interface FileListView {
   /** The first attempt to load failed. */
   failed: boolean;
   /** Files with live edits that aren't committed, and who made them. */
-  drafts: ReadonlyMap<string, Person[]>;
+  drafts: Draft[];
+  /** Who says to be editing what: not to be trusted, see room.ts. */
+  claims: Editing[];
   /** Set once the repository has been looked at; it can be closed or reopened at any time. */
   closed: boolean | null;
 }
@@ -33,11 +37,11 @@ export interface FileListOptions {
   /** Null if there is no such commit. */
   loadStep(commitId: string): Promise<CommitStep | null>;
   loadEntries(commitId: string): Promise<TreeEntry[]>;
-  loadDrafts(): Promise<Map<string, Person[]>>;
+  loadDrafts(): Promise<Draft[]>;
   clock?: Clock;
 }
 
-export const EMPTY_LIST: FileListView = { entries: null, commitId: null, failed: false, drafts: new Map(), closed: null };
+export const EMPTY_LIST: FileListView = { entries: null, commitId: null, failed: false, drafts: [], claims: [], closed: null };
 
 /** Nothing announces new drafts, so they are looked up now and then. */
 const DRAFTS_EVERY = 20_000;
@@ -96,8 +100,15 @@ export class FileList {
   }
 
   /** Shows a draft that the database will report as soon as it is asked. */
-  noteDraft(path: string, editors: Person[]) {
-    if (!this.view.drafts.has(path)) this.publish({ drafts: new Map(this.view.drafts).set(path, editors) });
+  noteDraft(draft: Draft) {
+    const { drafts } = this.view;
+    if (!drafts.some(({ path }) => path === draft.path)) this.publish({ drafts: [...drafts, draft] });
+  }
+
+  /** Who edits what has changed, and with it probably which files have drafts. */
+  setClaims(claims: Editing[]) {
+    this.publish({ claims });
+    void this.loadDrafts();
   }
 
   async loadDrafts(): Promise<void> {
@@ -107,7 +118,7 @@ export class FileList {
     const isVisible = typeof document === 'undefined' || document.visibilityState === 'visible';
     const drafts = isVisible ? await this.options.loadDrafts().catch(() => null) : null;
     if (this.isClosed || run !== this.draftsRun) return;
-    if (drafts && !isSame(drafts, this.view.drafts)) this.publish({ drafts });
+    if (drafts && JSON.stringify(drafts) !== JSON.stringify(this.view.drafts)) this.publish({ drafts });
     this.draftsTimer = this.clock.setTimeout(() => void this.loadDrafts(), DRAFTS_EVERY);
   }
 
@@ -174,6 +185,3 @@ function applyStep(entries: TreeEntry[], { touched }: CommitStep): TreeEntry[] {
   }
   return Array.from(types, ([path, type]) => ({ path, type }));
 }
-
-const isSame = (a: ReadonlyMap<string, Person[]>, b: ReadonlyMap<string, Person[]>) =>
-  JSON.stringify(Array.from(a)) === JSON.stringify(Array.from(b));

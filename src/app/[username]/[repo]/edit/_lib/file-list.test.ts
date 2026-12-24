@@ -1,17 +1,18 @@
 import { describe, expect, it, vi } from 'vitest';
-import type { CommitNotice, Person, RepoHead } from '@/lib/collab';
+import type { Draft } from '@/components/repo/activity';
+import type { CommitNotice, RepoHead } from '@/lib/collab';
 import { ManualClock } from '@/lib/collab/clock';
 import { type CommitStep, FileList } from './file-list';
 import type { TreeEntry } from './tree';
 
-const ADA: Person = { id: 'ada', name: 'ada', avatar: null };
+const ADA = { id: 'ada', name: 'ada', avatar: null };
 const file = (path: string, isDeleted = false) => ({ path, type: 'file' as const, isDeleted });
 
 /** A repository whose commits are c1, c2, … */
 function setup() {
   const clock = new ManualClock();
   const steps: CommitStep['touched'][] = [[file('a'), file('b')]];
-  let drafts = new Map<string, Person[]>();
+  let drafts: Draft[] = [];
   let isOffline = false;
   let announce: (notice: CommitNotice) => void = () => {};
   let look: (head: RepoHead) => void = () => {};
@@ -55,7 +56,7 @@ function setup() {
     announce: (commitId: string) => announce({ commitId } as CommitNotice),
     look: (commitId: string, closed = false) => look({ commitId, closed }),
     setOffline: (value: boolean) => (isOffline = value),
-    setDrafts: (...paths: string[]) => (drafts = new Map(paths.map((path) => [path, [ADA]]))),
+    setDrafts: (...paths: string[]) => (drafts = paths.map((path) => ({ path, editors: [ADA] }))),
   };
 }
 
@@ -157,10 +158,10 @@ it('looks for drafts now and then, and tells only of changes', async () => {
   expect(onChange).not.toHaveBeenCalled();
   repo.setDrafts('a');
   await repo.clock.advance(20_100);
-  expect(Array.from(repo.list.getView().drafts.keys())).toEqual(['a']);
+  expect(repo.list.getView().drafts.map(({ path }) => path)).toEqual(['a']);
   expect(onChange).toHaveBeenCalledTimes(1);
-  repo.list.noteDraft('b', []);
-  expect(Array.from(repo.list.getView().drafts.keys())).toEqual(['a', 'b']);
+  repo.list.noteDraft({ path: 'b', editors: [] });
+  expect(repo.list.getView().drafts.map(({ path }) => path)).toEqual(['a', 'b']);
 });
 
 it('leaves nothing running when closed', async () => {

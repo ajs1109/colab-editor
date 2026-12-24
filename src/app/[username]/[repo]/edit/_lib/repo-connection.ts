@@ -1,5 +1,7 @@
 // Connects the open files of one repository to Supabase and to the app's API.
 
+import { loadDrafts } from '@/components/repo/activity';
+import { type Membership, joinRepository } from '@/components/repo/room';
 import { SUPABASE_ANON_KEY, SUPABASE_URL, supabase } from '@/lib/apiClient';
 import {
   type AccessToken,
@@ -57,6 +59,7 @@ export class RepoConnection {
   onLostEdits: ((lost: LostEdits) => void) | null = null;
 
   private readonly watcher: RepoWatcher;
+  private room!: Membership;
   private readonly token: AccessToken;
   private readonly sessions = new Set<FileSession>();
 
@@ -67,8 +70,11 @@ export class RepoConnection {
   ) {
     this.token = watchAccessToken(supabase);
     this.watcher = new RepoWatcher({
-      client: supabase,
-      projectId: repo.projectId,
+      join: (handlers) =>
+        (this.room = joinRepository(supabase, repo.projectId, {
+          ...handlers,
+          onEditing: (claims) => this.files.setClaims(claims),
+        })),
       loadHead: () => loadRepoHead(supabase, repo.projectId),
     });
     this.files = new FileList({
@@ -76,11 +82,7 @@ export class RepoConnection {
       feed: this.watcher,
       loadStep: (id) => this.loadStep(id),
       loadEntries: (id) => this.loadEntries(id),
-      loadDrafts: async () => {
-        const { data, error } = await supabase.rpc('collab_drafts', { p_project_id: repo.projectId });
-        if (error) throw error;
-        return new Map((data as { path: string; editors: Person[] }[]).map(({ path, editors }) => [path, editors]));
-      },
+      loadDrafts: () => loadDrafts(supabase, repo.projectId),
     });
   }
 
@@ -117,6 +119,8 @@ export class RepoConnection {
       },
     });
     this.sessions.add(session);
+    session.subscribe(() => this.announce());
+    this.announce();
     return session;
   }
 
@@ -126,7 +130,11 @@ export class RepoConnection {
     const text = unsafe && live ? live.text.toString() : null;
     const stored = session.destroy();
     if (!this.sessions.delete(session)) return stored;
-    if (changed) this.files.noteDraft(session.path, changedBy);
+    this.announce();
+    if (changed) {
+      const editors = changedBy.map(({ name, ...person }) => ({ ...person, name: name ?? 'Someone' }));
+      this.files.noteDraft({ path: session.path, editors });
+    }
     void stored.then((isStored) => {
       if (!isStored && text !== null) this.onLostEdits?.({ path: session.path, text });
       void this.files.loadDrafts();
@@ -204,6 +212,16 @@ export class RepoConnection {
     this.sessions.forEach((session) => void this.closeFile(session));
     this.watcher.close();
     this.token.dispose();
+  }
+
+  /** Tells people looking at the repository which file is being edited here. */
+  private announce() {
+    const { user } = this.repo;
+    const session = Array.from(this.sessions).reverse().find((open) => {
+      const { lock, gone } = open.getView();
+      return !gone && (lock === null || lock === 'opening');
+    });
+    this.room.setEditing(user && session ? { userId: user.id, path: session.path } : null);
   }
 
   private async getFiles(query: Record<string, string>) {

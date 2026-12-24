@@ -84,6 +84,8 @@ describe('decideRoute', () => {
     ['/api/repo/ada/repo/commits', 'POST', '401'],
     ['/api/repo/ada/repo/files?path=a', 'GET', 'next'],
     ['/api/repo/ada/repo/files', 'POST', '401'],
+    ['/api/repo/ada/repo/zip?commit=x', 'GET', 'next'],
+    ['/api/repo/ada/repo/members', 'GET', '401'],
     ['/api/repo/ada/files', 'GET', '401'],
     ['/api', 'GET', '401'],
   ])('anonymous API call %s %s -> %s', (url, method, expected) => {

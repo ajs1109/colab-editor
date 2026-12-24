@@ -3,7 +3,7 @@ import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import type { Person } from '@/lib/collab';
+import type { Draft } from '@/components/repo/activity';
 import { CommitError } from '@/lib/repo-client';
 import { listNames } from '../_lib/names';
 import type { RepoConnection } from '../_lib/repo-connection';
@@ -19,7 +19,7 @@ interface ChangeDialogProps {
   change: EntryChange | null;
   /** The open file, if it is concerned and has uncommitted edits. */
   editedHere: string | null;
-  drafts: ReadonlyMap<string, Person[]>;
+  drafts: Draft[];
   myId?: string;
   onClose: () => void;
   /** After the commit. `newPath` is null for a deletion. */
@@ -72,6 +72,7 @@ function ChangeForm({
   const [error, setError] = useState<string | null>(null);
   /** Files with live edits that would be lost. The server found them, so the list is complete. */
   const [endangered, setEndangered] = useState<string[] | null>(null);
+  const editorsOf = (file: string) => drafts.find((draft) => draft.path === file)?.editors ?? [];
   const id = useId();
 
   const submit = async (event: FormEvent) => {
@@ -151,7 +152,7 @@ function ChangeForm({
             {endangered.map((file) => (
               <li key={file} className="[overflow-wrap:anywhere]">
                 {file}
-                {!!drafts.get(file)?.length && ` (${listNames(drafts.get(file)!, myId)})`}
+                {editorsOf(file).length > 0 && ` (${listNames(editorsOf(file), myId)})`}
               </li>
             ))}
           </ul>

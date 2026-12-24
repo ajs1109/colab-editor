@@ -2,7 +2,6 @@
 
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { type Clock, systemClock } from './clock';
-import { type RealtimeHost, SupabaseTopic } from './supabase-topic';
 
 export interface CommitNotice {
   commitId: string;
@@ -27,8 +26,11 @@ export interface RepoFeed {
 }
 
 export interface RepoWatcherOptions {
-  client: RealtimeHost;
-  projectId: string;
+  /**
+   * Joins the repository's channel, which other parts of the app use too (components/repo/room.ts).
+   * `onConnected` is called for the first connection and every later one.
+   */
+  join: (handlers: { onCommit: (payload: unknown) => void; onConnected: () => void }) => { leave(): void };
   loadHead: () => Promise<RepoHead>;
   clock?: Clock;
   page?: EventTarget | null;
@@ -45,7 +47,7 @@ const CHECK_EVERY = 60_000;
 export class RepoWatcher implements RepoFeed {
   private readonly commitListeners = new Set<(notice: CommitNotice) => void>();
   private readonly headListeners = new Set<(head: RepoHead) => void>();
-  private readonly topic: SupabaseTopic;
+  private readonly room: { leave(): void };
   private readonly clock: Clock;
   private readonly loadHead: () => Promise<RepoHead>;
   private readonly cleanups: (() => void)[] = [];
@@ -54,20 +56,15 @@ export class RepoWatcher implements RepoFeed {
   private checkedAt = -Infinity;
   private isClosed = false;
 
-  constructor({ client, projectId, loadHead, clock = systemClock, page }: RepoWatcherOptions) {
+  constructor({ join, loadHead, clock = systemClock, page }: RepoWatcherOptions) {
     this.clock = clock;
     this.loadHead = loadHead;
-    this.topic = new SupabaseTopic({
-      client,
-      clock,
-      topic: `repo:${projectId.toLowerCase()}`,
-      listen: (channel) => {
-        channel.on('broadcast', { event: 'commit-created' }, ({ payload }: { payload?: unknown }) => {
-          const notice = parseCommitNotice(payload);
-          if (notice) this.commitListeners.forEach((callback) => callback(notice));
-        });
+    this.room = join({
+      onCommit: (payload) => {
+        const notice = parseCommitNotice(payload);
+        if (notice) this.commitListeners.forEach((callback) => callback(notice));
       },
-      onStatus: (status) => status === 'connected' && this.check(),
+      onConnected: () => this.check(),
     });
 
     const target = page !== undefined ? page : typeof window === 'undefined' ? null : window;
@@ -107,7 +104,7 @@ export class RepoWatcher implements RepoFeed {
     this.clock.clearTimeout(this.checkTimer);
     this.clock.clearTimeout(this.minuteTimer);
     this.cleanups.forEach((cleanup) => cleanup());
-    this.topic.close();
+    this.room.leave();
   }
 
   private everyMinute() {

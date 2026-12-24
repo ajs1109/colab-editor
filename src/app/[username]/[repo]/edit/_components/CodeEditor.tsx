@@ -34,6 +34,8 @@ export interface FileMemory {
   place: Monaco.editor.ICodeEditorViewState | null;
   /** Put the cursor into the text as soon as it is there. */
   takeFocus: boolean;
+  /** While the text is shown. */
+  editor: Monaco.editor.IStandaloneCodeEditor | null;
 }
 
 interface CodeEditorProps {
@@ -99,7 +101,9 @@ export function CodeEditor({ monaco: { monaco, status }, session, view, projectI
     if (memory.place) editor.restoreViewState(memory.place);
     if (memory.takeFocus) editor.focus();
     memory.takeFocus = false;
+    memory.editor = editor;
     return () => {
+      memory.editor = null;
       // Null if the editor is already gone.
       memory.place = editor.saveViewState() ?? memory.place;
       session?.setEditor(null);
