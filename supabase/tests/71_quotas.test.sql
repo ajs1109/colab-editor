@@ -9,7 +9,8 @@ begin
 end
 $$;
 create function tests.commit(project text, path text, content text) returns text language sql as $$
-  select format('select public.create_commit(p.id, ''m'', p.head_commit_id, %L, ''[]'') from public.projects p where p.id = %L',
+  select format('select public.create_commit(p.id, ''m'', p.head_commit_id, t, tests.changes(p.id, t))
+                   from public.projects p, (select %L::jsonb) x (t) where p.id = %L',
                 jsonb_build_array(jsonb_strip_nulls(jsonb_build_object('path', path, 'name', path, 'type', 'file', 'content', content,
                                                                        'is_deleted', content is null))),
                 '00000000-0000-0000-0000-0000000000' || project)
@@ -24,29 +25,50 @@ grant execute on all functions in schema tests to anon, authenticated;
 
 -- Stored contents. Present: 'secret text' (11 bytes) in b1, 'open text' (9) in b2 --------
 
-select tests.expect_value('tests.stored(''b1'')', '11/0'); -- inserted by the fixtures
-\ir ../migrations/0009_limits.sql
-select tests.expect_value('tests.stored(''b1'') || '' '' || tests.stored(''b2'')', '11/11 9/9'); -- counted afresh
+create function tests.bytes(project text) returns bigint language sql security definer as $$
+  select bytes from public.project_storage where project_id = ('00000000-0000-0000-0000-0000000000' || project)::uuid
+$$;
+-- What tests.commit adds: a commit with a message of one byte and a file with a path of one byte.
+create function tests.row_bytes() returns bigint language sql as 'select 501 + 506::bigint';
+grant execute on all functions in schema tests to anon, authenticated;
 
-select tests.limit_to('project_bytes', 20);
+select tests.expect_value('tests.stored(''b1'')', '514/503'); -- the fixtures wrote the rows themselves
+\ir ../migrations/0009_limits.sql
+-- Counted afresh, now with the history
+select tests.expect_value('tests.bytes(''b1'') = 11 + (select sum(500 + octet_length(message)) from public.commits where project_id = tests.project())
+                                                   + (select sum(500 + 6 * octet_length(path)) from public.file_tree where project_id = tests.project())', 'true');
+select tests.expect_value('tests.stored(''b2'')', tests.bytes('b2') || '/' || tests.bytes('b2'));
+
+select set_config('t.b1', tests.bytes('b1')::text, true), set_config('t.b2', tests.bytes('b2')::text, true);
+select tests.limit_to('project_bytes', current_setting('t.b1')::bigint + tests.row_bytes() + 9);
 select tests.act('a3');
-select tests.expect_rows(tests.commit('b1', 'b', repeat('b', 9)), 1); -- exactly 20
-select tests.expect_value('tests.stored(''b1'')', '20/20');
+select tests.expect_rows(tests.commit('b1', 'b', repeat('b', 9)), 1); -- exactly the limit
+select tests.expect_value('tests.bytes(''b1'')', (current_setting('t.b1')::bigint + tests.row_bytes() + 9)::text);
 select tests.expect_error(tests.commit('b1', 'c', 'c'), 'PT413', 'This project has reached its storage limit');
-select tests.expect_value('tests.stored(''b1'')', '20/20');
+-- Also with contents that are there already: the history grows.
+select tests.expect_error(tests.commit('b1', 'c', 'secret text'), 'PT413', 'This project has reached its storage limit');
+select tests.expect_value('tests.bytes(''b1'')', (current_setting('t.b1')::bigint + tests.row_bytes() + 9)::text);
 select tests.expect_rows('select 1 from public.file_tree where path = ''c''', 0);
--- What stores nothing new is still possible: the same content again, and deleting.
-select tests.expect_rows(tests.commit('b1', 'c', 'secret text'), 1);
-select tests.expect_rows(tests.commit('b1', 'c', null), 1);
+-- Deleting is still possible.
+select tests.expect_rows(tests.commit('b1', 'b', null), 1);
 -- Another project isn't affected.
 select tests.act('a1');
 select tests.expect_rows(tests.commit('b2', 'x', 'x'), 1);
-
--- All projects of the owner together, now 20 + 10, whoever commits.
-select tests.limit_to('project_bytes', 1000);
-select tests.limit_to('owner_bytes', 32);
+-- Long paths and messages count.
+select tests.logout();
+select tests.limit_to('project_bytes', 1000000);
+select set_config('t.b1', tests.bytes('b1')::text, true);
 select tests.act('a3');
-select tests.expect_rows(tests.commit('b1', 'd', 'dd'), 1); -- exactly 32
+select public.create_commit(tests.project(), repeat('m', 1000), head_commit_id,
+         jsonb_build_array(jsonb_build_object('path', repeat('p', 200), 'name', repeat('p', 200), 'type', 'dir')), '[]')
+  from public.projects where id = tests.project();
+select tests.expect_value('tests.bytes(''b1'')', (current_setting('t.b1')::bigint + 1500 + 1700)::text);
+
+-- All projects of the owner together, whoever commits.
+select tests.logout();
+select tests.limit_to('owner_bytes', tests.bytes('b1') + tests.bytes('b2') + tests.row_bytes() + 2);
+select tests.act('a3');
+select tests.expect_rows(tests.commit('b1', 'd', 'dd'), 1); -- exactly the limit
 select tests.expect_error(tests.commit('b1', 'e', 'e'), 'PT413', 'projects of this owner');
 select tests.act('a1');
 select tests.expect_error(tests.commit('b2', 'e', 'e'), 'PT413', 'projects of this owner');
@@ -60,14 +82,14 @@ select tests.expect_rows(tests.project_named('mine', 'hello'), 1);
 select tests.limit_to('project_bytes', 1);
 select tests.limit_to('owner_bytes', 1);
 select tests.act('a1');
-select tests.expect_value('(select content from public.file_at_commit(tests.project(), ''b''))', repeat('b', 9));
-select tests.expect_rows(tests.commit('b1', 'b', null), 1);
+select tests.expect_value('(select content from public.file_at_commit(tests.project(), ''d''))', 'dd');
+select tests.expect_rows(tests.commit('b1', 'd', null), 1);
 select tests.expect_error(tests.commit('b1', 'b', 'new'), 'PT413', 'storage limit');
 select tests.expect_rows('delete from public.projects where id = tests.project()', 1);
 select tests.expect_value('tests.stored(''b1'')', null);
-select tests.limit_to('project_bytes', 1000);
-select tests.limit_to('owner_bytes', 11);
-select tests.expect_rows(tests.commit('b2', 'y', 'y'), 1); -- 10 + 1
+select tests.limit_to('project_bytes', 1000000);
+select tests.limit_to('owner_bytes', 20000);
+select tests.expect_rows(tests.commit('b2', 'y', 'y'), 1);
 
 -- Projects of one owner. olivia has two left. ------------------------------------------
 

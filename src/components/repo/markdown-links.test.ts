@@ -83,4 +83,11 @@ describe('MarkdownView', () => {
     expect(html).not.toContain('<a');
     expect(html).toContain('f');
   });
+
+  it('shows texts that are nested too deeply as they are', () => {
+    for (const source of ['>'.repeat(30_000), '- '.repeat(5_000), Array.from({ length: 150 }, (_, i) => ' '.repeat(2 * i) + '- a').join('\n')]) {
+      expect(renderToStaticMarkup(React.createElement(MarkdownView, { source }))).toContain('<pre');
+    }
+    expect(renderToStaticMarkup(React.createElement(MarkdownView, { source: '> > - a' }))).toContain('<blockquote>');
+  });
 });

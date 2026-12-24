@@ -19,7 +19,8 @@ create function tests.invite(email text, project text default 'b1', username tex
   select format('select public.invite_member(%L, %L, %L, ''read'')', '00000000-0000-0000-0000-0000000000' || project, username, email)
 $$;
 create function tests.commit(path text, content text default 'x', project text default 'b1') returns text language sql as $$
-  select format('select public.create_commit(p.id, ''m'', p.head_commit_id, %L, ''[]'') from public.projects p where p.id = %L',
+  select format('select public.create_commit(p.id, ''m'', p.head_commit_id, t, tests.changes(p.id, t))
+                   from public.projects p, (select %L::jsonb) x (t) where p.id = %L',
                 jsonb_build_array(jsonb_build_object('path', path, 'name', path, 'type', 'file', 'content', content)),
                 '00000000-0000-0000-0000-0000000000' || project)
 $$;

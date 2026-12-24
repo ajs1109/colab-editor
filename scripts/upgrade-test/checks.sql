@@ -24,6 +24,10 @@ begin
   assert not exists (select 1 from public.users where name <> lower(name)), 'usernames are lowercase';
   assert (select content from public.file_tree where id = '00000000-0000-4000-8000-0000000000d4') = 'é😀', 'old contents are still there';
 
+  assert not exists (select 1 from pg_stats where schemaname = 'public'
+                      and (tablename, attname) in (('file_tree', 'path'), ('commits', 'message'), ('projects', 'name'))),
+         'no statistics on private texts';
+
   -- The owner reads, commits, and creates a project
   perform pg_temp.act_as(ada);
   set local role authenticated;

@@ -53,6 +53,11 @@ export function isValidUpdate(update: Uint8Array): boolean {
     return Y.decodeUpdate(update).structs.every((struct) => {
       if (!(struct.length > 0)) return false;
       if (struct instanceof Y.GC || struct instanceof Y.Skip) return true;
+      // An item next to one that its own author writes only later: Yjs crashes on that. If the
+      // other one is by someone else, it waits for it.
+      const { client, clock } = struct.id;
+      const isAhead = (id: Y.ID | null) => id !== null && id.client === client && id.clock >= clock;
+      if (isAhead(struct.origin) || isAhead(struct.rightOrigin)) return false;
       if (struct.parentSub !== null) return false;
       const parent = struct.parent as unknown;
       if (parent != null && parent !== TEXT_NAME) return false;

@@ -256,6 +256,22 @@ begin
 end
 $$;
 
+-- Ends a draft without committing it, for one that no client can read any more: whoever may write
+-- can store anything as a snapshot, and the database can't tell. The next one to open the file
+-- starts a new draft from the latest commit.
+create or replace function public.collab_reset(p_project_id uuid, p_path text, p_generation integer) returns void
+language plpgsql security definer set search_path = '' as $$
+begin
+  perform public.collab_lock(p_project_id, p_path, p_generation);
+  update public.collab_docs d
+     set generation = d.generation + 1, snapshot = null, snapshot_seq = 0, seq = 0, saved_seq = 0,
+         log_size = 0, base_blob_sha = null, edited_at = null
+   where d.project_id = p_project_id and d.path = p_path;
+  delete from public.collab_updates u where u.project_id = p_project_id and u.path = p_path;
+  delete from public.collab_editors e where e.project_id = p_project_id and e.path = p_path;
+end
+$$;
+
 -- Files with live edits that aren't committed, and who made them, latest first.
 create or replace function public.collab_drafts(p_project_id uuid)
 returns table (path text, updated_at timestamptz, editors jsonb)
@@ -332,6 +348,13 @@ begin
   if not found then
     raise exception 'project not found' using errcode = 'PT404';
   end if;
+  -- Again: access may have been taken away while we waited for the lock.
+  if not public.can_read_project(p_project_id) then
+    raise exception 'project not found' using errcode = 'PT404';
+  end if;
+  if not public.can_write_project(p_project_id) then
+    raise exception 'no write access to this project' using errcode = 'PT403';
+  end if;
   if v_closed then
     raise exception 'project is closed' using errcode = 'PT403';
   end if;
@@ -375,6 +398,10 @@ begin
   loop
     if octet_length(r.path) > 1024 then
       raise exception 'path is longer than 1024 bytes: "%"…', left(r.path, 100) using errcode = 'PT422';
+    end if;
+    -- The checks for files inside files below look at every folder of a path.
+    if cardinality(string_to_array(r.path, '/')) > 50 then
+      raise exception 'path has more than 50 levels: "%"…', left(r.path, 100) using errcode = 'PT422';
     end if;
     -- An empty segment also covers an empty path, a leading or trailing "/" and "//".
     if r.path is null
@@ -490,6 +517,8 @@ begin
 
     if v_new.id is null
        or exists (select 1 from public.file_changes ch where ch.commit_id = v_commit and ch.file_id = v_new.id)
+       or r.change_type = 'renamed'
+          and not exists (select 1 from public.file_tree f where f.path = r.old_path and f.commit_id = v_commit)
        or not coalesce(case r.change_type
             when 'added'    then v_is_file and not v_was_file and r.old_path is null and r.new_path = r.path
             when 'modified' then v_is_file and v_was_file and r.old_path = r.path and r.new_path = r.path
@@ -506,6 +535,27 @@ begin
        case when r.old_path is not null then v_old.blob_sha end, v_new.blob_sha,
        greatest(coalesce(r.additions, 0), 0), greatest(coalesce(r.deletions, 0), 0));
   end loop;
+
+  -- And the other way round: the page of a commit shows only what is in file_changes, so nothing
+  -- may change without being listed there. The old path of a renamed file is part of its rename.
+  select n.path into v_path
+    from public.file_tree n
+    left join lateral (select f.type, f.is_deleted, f.blob_sha
+                         from public.file_tree f
+                        where f.project_id = p_project_id and f.path = n.path and f.commit_seq < v_seq
+                        order by f.commit_seq desc
+                        limit 1) o on true
+   cross join lateral (select n.type = 'file' and not n.is_deleted as is_file,
+                              coalesce(o.type = 'file' and not o.is_deleted, false) as was_file) k
+   where n.commit_id = v_commit
+     and (k.is_file <> k.was_file or k.is_file and n.blob_sha is distinct from o.blob_sha)
+     and not exists (select 1 from public.file_changes ch where ch.commit_id = v_commit and ch.file_id = n.id)
+     and (k.is_file or not exists (select 1 from public.file_changes ch
+                                    where ch.commit_id = v_commit and ch.change_type = 'renamed' and ch.old_path = n.path))
+   limit 1;
+  if found then
+    raise exception 'p_changes does not mention "%"', v_path using errcode = 'PT422';
+  end if;
 
   -- Live drafts of the changed files. Nobody can start one meanwhile, because that needs the
   -- project row; and once these rows are locked, nobody can push to them either.
@@ -672,6 +722,7 @@ revoke all on function
   public.collab_open(uuid, text, text, text, integer, bigint),
   public.collab_push(uuid, text, integer, text),
   public.collab_compact(uuid, text, integer, text, bigint),
+  public.collab_reset(uuid, text, integer),
   public.collab_drafts(uuid),
   public.create_commit(uuid, text, uuid, jsonb, jsonb, jsonb, boolean),
   public.channel_project(text),
@@ -686,6 +737,7 @@ to anon, authenticated;
 grant execute on function
   public.collab_push(uuid, text, integer, text),
   public.collab_compact(uuid, text, integer, text, bigint),
+  public.collab_reset(uuid, text, integer),
   public.create_commit(uuid, text, uuid, jsonb, jsonb, jsonb, boolean),
   public.can_send_to_channel(text, text)
 to authenticated;

@@ -4,6 +4,7 @@ import { ImageOff } from 'lucide-react';
 import Link from 'next/link';
 import Markdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
+import type { ReactElement } from 'react';
 import { cn } from '@/lib/utils';
 import { headingIds, isWebImage, resolveLink } from './markdown-links';
 
@@ -35,17 +36,54 @@ interface MarkdownViewProps {
   /** Folder of the file, which relative links start from. */
   folder?: string;
   className?: string;
+  /** Runs the conversion, and may give up on it. Some texts take minutes; see withTimeLimit. */
+  run?: <T>(work: () => T) => T;
 }
 
-export function MarkdownView({ source, fileHref, folder, className }: MarkdownViewProps) {
+/** Real documents stay far below. Deeper ones exhaust the stack, here or in the browser. */
+const MAX_DEPTH = 100;
+
+interface TreeNode {
+  children?: TreeNode[];
+}
+
+/** Doesn't call itself, or it would fail for the same reason. */
+function limitDepth() {
+  return (tree: TreeNode) => {
+    let level = [tree];
+    for (let depth = 0; level.length; depth++) {
+      if (depth > MAX_DEPTH) throw new RangeError('Nested too deeply');
+      level = level.flatMap(({ children }) => children ?? []);
+    }
+  };
+}
+
+/** Markers of quotes and lists at the start of a line, each a level deeper. Costly to parse. */
+const DEEP_LINE = new RegExp(`^(?:[ \\t]*(?:>|[-+*]|\\d{1,9}[.)])){${MAX_DEPTH}}`, 'm');
+
+/** Formatted, or as plain text if that would take too much. */
+function render(
+  options: Parameters<typeof Markdown>[0] & { children: string },
+  run: NonNullable<MarkdownViewProps['run']>
+): ReactElement {
+  try {
+    if (!DEEP_LINE.test(options.children)) return run(() => Markdown(options));
+  } catch {
+    // nested too deeply, or out of time
+  }
+  return <pre className="!whitespace-pre-wrap">{options.children}</pre>;
+}
+
+export function MarkdownView({ source, fileHref, folder, className, run = (work) => work() }: MarkdownViewProps) {
   return (
     <div className={cn(styles, className)}>
-      <Markdown
-        remarkPlugins={[remarkGfm]}
-        rehypePlugins={[headingIds]}
+      {render({
+        children: source,
+        remarkPlugins: [remarkGfm, limitDepth],
+        rehypePlugins: [headingIds],
         // The components below check addresses instead.
-        urlTransform={(url) => url}
-        components={{
+        urlTransform: (url) => url,
+        components: {
           a: ({ node: _node, href, children, ...props }) => {
             const target = resolveLink(href ?? '', folder);
             if (target?.kind === 'external') {
@@ -72,10 +110,8 @@ export function MarkdownView({ source, fileHref, folder, className }: MarkdownVi
                 {alt || 'Image'}
               </span>
             ),
-        }}
-      >
-        {source}
-      </Markdown>
+        },
+      }, run)}
     </div>
   );
 }

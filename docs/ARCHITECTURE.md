@@ -74,6 +74,11 @@ Rules for functions, checked for all of them by `supabase/tests/90_meta.test.sql
   is needed.
 - Errors: `errcode = 'PT409'` becomes HTTP status 409, and so on. Never `40001`: PostgREST repeats the call.
 
+**Estimates leak.** The API answers `Prefer: count=planned` with the planner's guess, made from statistics on all
+rows, also those that row-level security hides. So no statistics are kept on columns with users' texts
+(section 10 of `0009_limits.sql`). A new column of this kind has to be added there;
+`supabase/tests/73_estimates.test.sql` fails otherwise.
+
 What outsiders shouldn't learn: a private repository looks like one that doesn't exist (404). Signing in,
 resetting a password and inviting by email never reveal whether an address has an account.
 
@@ -137,6 +142,9 @@ one of them stores a new snapshot.
 - **On a commit**, a draft that is saved by it (listed in `docs`) lives on with a new base. Other drafts of
   changed files are reset if they contain nothing new. If they do, the commit is refused (409 `live_edits`),
   unless the user insists (`force`).
+- **A draft can be damaged on purpose:** the database can't check what a writer stores. Clients check every
+  update before applying it (`isValidUpdate`) and skip bad ones. If the snapshot itself is unreadable, whoever
+  may edit can start over from the latest commit (`collab_reset`).
 - Lock order: project, then drafts by path. A push locks only its draft, so typing never waits for a commit to
   another file.
 
@@ -165,7 +173,8 @@ owner can store. Errors: 429 for too often, 413 for too much.
 
 - They are in the database because the browser can call the functions directly, so a limit in a route handler
   would be easy to avoid.
-- Whoever is over a limit can still read, delete, and commit what needs no new space.
+- Whoever is over a limit can still read and delete. Stored space counts the history too, about 0.5 KB for each
+  changed file.
 - Invitations are limited per person, project and address, since they send email to strangers.
 - The defaults fit Supabase's Pro plan. For Free, run `scripts/limits-free-plan.sql`.
 
@@ -190,4 +199,10 @@ owner can store. Errors: 429 for too often, 413 for too much.
   app has no "delete account" yet.
 - No branches, pull requests, issues, binary files or running of code.
 - Monaco is loaded from a CDN (`cdn.jsdelivr.net`), so there is no strict content security policy.
+- Accepted: a pending invitation stays valid until an admin cancels it, even if the same person joined by
+  username and was removed again. Cancelling it automatically would tell admins whose address it is.
+- Accepted: a few accounts together can use up the daily invitations by email to one address.
+- Accepted: someone who was removed can go on watching a live channel that they have open until their access
+  token expires (an hour). They can't send, and can't read the database.
+- Accepted: a writer who changes text while compacting a draft isn't listed among its editors.
 - The local stack imitates Supabase's Realtime and Storage. Nothing automatic tests the real ones.

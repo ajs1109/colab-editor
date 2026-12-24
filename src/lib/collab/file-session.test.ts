@@ -140,6 +140,9 @@ class FakeRepo {
       loadFile: () => later(() => this.version()),
       commit: ({ message, content, baseCommitId, docs }) =>
         later(() => this.commitDraft(message, content, baseCommitId, docs, id)),
+      resetDraft: (generation) => later(() => {
+        if (this.server.open(null)?.generation === generation) this.server.reset();
+      }),
       loadEditors: async () => editors,
       ...overrides,
     });
@@ -491,6 +494,37 @@ describe('reading', () => {
     await repo.clock.advance(1_000);
     expect(a.view()).toMatchObject({ live: null, lock: 'too_large' });
     expect(a.stores).toHaveLength(0);
+  });
+});
+
+describe('a draft that cannot be read', () => {
+  it('can be ended, by those who may edit', async () => {
+    const repo = new FakeRepo();
+    const a = repo.open('ada');
+    await repo.clock.advance(1_000);
+    a.type('mine ');
+    await repo.clock.advance(3_000);
+    const { generation, seq } = repo.server.open(null)!;
+    repo.server.compact(generation, new Uint8Array([9, 9, 9]), seq);
+
+    const [b, reader] = [repo.open('bob'), repo.open('eve', { canWrite: false })];
+    await repo.clock.advance(1_000);
+    expect(describeStatus(b.view())).toMatchObject({ label: 'The live draft is damaged', canStartOver: true });
+    expect(describeStatus(reader.view())).toMatchObject({ label: 'The live draft is damaged', canStartOver: false });
+    b.session.retry();
+    await repo.clock.advance(1_000);
+    expect(b.text()).toBeNull();
+
+    await repo.settle(b.session.startOver());
+    await repo.clock.advance(1_000);
+    expect(b.view()).toMatchObject({ lock: null, changed: false });
+    expect(b.text()).toBe('one\ntwo\n');
+    // Whoever still had it open gets their text back.
+    await repo.clock.advance(5_000);
+    expect(a.view()).toMatchObject({ lock: null, conflict: { yours: 'mine one\ntwo\n', cause: 'reset' } });
+    // Harmless when there is nothing to repair.
+    await b.session.startOver();
+    expect(b.view().lock).toBeNull();
   });
 });
 

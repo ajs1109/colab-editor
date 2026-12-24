@@ -45,3 +45,6 @@ insert into public.file_changes (commit_id, file_id, change_type, new_path, new_
 
 insert into public.tasks (project_id, title) values ('00000000-0000-4000-8000-0000000000a1', 'A task');
 insert into public.notes (body) values ('left over');
+
+-- As autovacuum does, so that there are statistics to be removed (0009, section 10).
+analyze;

@@ -127,6 +127,7 @@ declare
   p_seed  text := 'select tests.open(''dir'', ''seed'')';
   p_push  text := 'select tests.push(''a.txt'', 1, ''hacked'')';
   p_pack  text := 'select public.collab_compact(tests.project(), ''a.txt'', 1, ''eA=='', 8)';
+  p_reset text := 'select public.collab_reset(tests.project(), ''a.txt'', 1)';
   p_draft text := 'select * from public.collab_drafts(tests.project())';
   p_open  text := 'select tests.open(''a.txt'')';
   q       text;
@@ -139,14 +140,14 @@ begin
   perform tests.act('a4');
   perform tests.expect_value('tests.draft(''a.txt'')', before);
   perform tests.expect_value('tests.show(tests.open(''a.txt'', ''x'', ''secret text''))', before);
-  foreach q in array array[p_seed, p_push, p_pack] loop
+  foreach q in array array[p_seed, p_push, p_pack, p_reset] loop
     perform tests.expect_error(q, 'PT403', 'no write access');
   end loop;
 
   -- Invited, declined, stranger: the project doesn't exist.
   foreach who in array array['a5', 'a6', 'a7'] loop
     perform tests.act(who);
-    foreach q in array array[p_open, p_seed, p_push, p_pack, p_draft] loop
+    foreach q in array array[p_open, p_seed, p_push, p_pack, p_reset, p_draft] loop
       perform tests.expect_error(q, 'PT404', 'project not found');
       perform tests.expect_error(replace(q, 'tests.project()', 'gen_random_uuid()'), 'PT404', 'project not found');
     end loop;
@@ -164,7 +165,7 @@ begin
   foreach who in array array['a1', 'a2', 'a3'] loop
     perform tests.act(who);
     perform tests.expect_value('tests.draft(''a.txt'')', before);
-    foreach q in array array[p_seed, p_push, p_pack] loop
+    foreach q in array array[p_seed, p_push, p_pack, p_reset] loop
       perform tests.expect_error(q, 'PT403', 'project is closed');
     end loop;
   end loop;
@@ -181,7 +182,7 @@ begin
   perform tests.logout();
   delete from public.project_members where user_id = '00000000-0000-0000-0000-0000000000a3';
   perform tests.act('a3');
-  foreach q in array array[p_open, p_seed, p_push, p_pack, p_draft] loop
+  foreach q in array array[p_open, p_seed, p_push, p_pack, p_reset, p_draft] loop
     perform tests.expect_error(q, 'PT404', 'project not found');
   end loop;
 
@@ -225,6 +226,19 @@ begin
   end loop;
 end
 $$;
+
+-- Ending a draft that can't be read any more ----------------------------------
+
+select tests.act('a1');
+select tests.expect_value('tests.error_of(''select public.collab_reset(tests.project(), ''''a.txt'''', 0)'')', 'PT409|stale generation|1');
+select tests.expect_rows('select public.collab_reset(tests.project(), ''a.txt'', 1)', 1);
+select tests.expect_value('tests.open(''a.txt'')', null);
+select tests.expect_value('tests.error_of(''select public.collab_reset(tests.project(), ''''a.txt'''', 1)'')', 'PT409|stale generation|2');
+select tests.logout();
+select tests.expect_value('(select count(*) from public.collab_updates where path = ''a.txt'' and project_id = tests.project()) + (select count(*) from public.collab_editors where path = ''a.txt'' and project_id = tests.project())', '0');
+select tests.act('a1');
+select tests.expect_value('tests.open(''a.txt'', ''again'', ''secret text'') ->> ''generation''', '2');
+select tests.expect_value('tests.push(''a.txt'', 2, ''one'')', '1/1');
 
 -- Everything goes with the project.
 select tests.act('a1');

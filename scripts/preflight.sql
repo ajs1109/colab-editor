@@ -59,11 +59,11 @@ own_objects (version, tables, functions) as (
     ('0006', array['username_redirects'], array['is_own_avatar_path', 'track_username', 'current_username', 'username_on_hold']),
     ('0007', array['collab_docs', 'collab_updates', 'collab_editors'],
              array['collab_check_write', 'collab_decode', 'collab_state', 'collab_lock', 'collab_open', 'collab_push',
-                   'collab_compact', 'collab_drafts', 'channel_project', 'can_read_channel', 'can_send_to_channel']),
+                   'collab_compact', 'collab_reset', 'collab_drafts', 'channel_project', 'can_read_channel', 'can_send_to_channel']),
     ('0008', array[]::text[], array['my_verified_email', 'invite_member', 'project_invitations', 'my_invitations']),
     ('0009', array['limits', 'rate_counters', 'project_storage'],
              array['limit_max', 'check_rate', 'clean_rate_counters', 'mailbox_key', 'limit_projects', 'limit_commits',
-                   'count_blob', 'limit_storage', 'limit_username_changes', 'can_add_avatar', 'track_draft',
+                   'count_blob', 'history_bytes', 'limit_storage', 'limit_username_changes', 'can_add_avatar', 'track_draft',
                    'limit_drafts', 'collab_spend', 'limit_text'])
 ),
 

@@ -15,6 +15,7 @@ update public.limits l
     ('project_draft_bytes',  16 * 1048576),
     ('owner_draft_bytes',    32 * 1048576),
     ('projects_owned',      100),
+    ('commit_files_day',  20000),
     ('avatar_files',          5)
   ) v (name, max)
  where l.name = v.name
@@ -24,5 +25,6 @@ returning l.name, l.max, l.note;
 --
 -- update public.limits l set max = v.max
 --   from (values ('project_bytes', 524288000), ('owner_bytes', 2147483648), ('project_draft_bytes', 268435456),
---                ('owner_draft_bytes', 1073741824), ('projects_owned', 500), ('avatar_files', 20)) v (name, max)
+--                ('owner_draft_bytes', 1073741824), ('projects_owned', 500), ('commit_files_day', 100000),
+--                ('avatar_files', 20)) v (name, max)
 --  where l.name = v.name;

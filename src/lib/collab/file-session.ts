@@ -17,7 +17,7 @@ import {
 import { parsePeerState } from './peers';
 import type { CollabProvider, CollabStatus, StaleInfo } from './provider';
 import type { CommitNotice, RepoFeed, RepoHead } from './repo-watcher';
-import { SeedOutdatedError, StoreRejectedError } from './store';
+import { DamagedDraftError, SeedOutdatedError, StoreRejectedError } from './store';
 import { diffText, normalizeText } from './text';
 
 /** From the database, unlike what peers say about themselves. */
@@ -83,6 +83,8 @@ export interface FileSessionOptions {
   }): Promise<string>;
   /** Who has uncommitted edits in this file. */
   loadEditors(): Promise<Person[]>;
+  /** Ends the draft of this generation, for everyone. */
+  resetDraft(generation: number): Promise<void>;
   /** Wait for this before opening, e.g. for an earlier session of the same file to be stored. */
   after?: Promise<unknown>;
   clock?: Clock;
@@ -244,6 +246,15 @@ export class FileSession {
     else this.provider.retry();
     this.options.repo.check();
     this.publish();
+  }
+
+  /** Ends a live draft that can't be read any more, for everyone, and starts one from the latest commit. */
+  async startOver(): Promise<void> {
+    const error = this.provider?.getStatus().error;
+    if (!(error instanceof DamagedDraftError) || this.destroyed) return;
+    await this.options.resetDraft(error.generation);
+    if (this.provider?.isReady && this.changed) this.lost = { yours: this.provider.text.toString(), cause: 'reset' };
+    this.reopen();
   }
 
   /** Resolves once the last edits are stored (true) or have failed to be. */

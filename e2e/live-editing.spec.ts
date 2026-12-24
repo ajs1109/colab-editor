@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import type { Page } from '@playwright/test';
 import { EditorPage, signIn, toast } from './support/pages';
 import {
@@ -216,6 +217,25 @@ test('a file deleted or a repository closed while it is open', async ({ openAs }
   await expect(page.getByRole('heading', { name: 'This file was renamed or deleted' })).toBeVisible();
   await expect(page.getByLabel('Last text of the file')).toHaveText('one\nx');
   await expect(page.getByText('Its uncommitted changes are only here')).toBeVisible();
+});
+
+test('a draft that nobody can read is started over from the latest commit', async ({ openAs }) => {
+  const ada = await createAccount('ada');
+  const repo = await createRepo(ada, { files: { [FILE]: 'one\n' } });
+  const { error } = await ada.api.rpc('collab_open', {
+    p_project_id: repo.id, p_path: FILE, p_seed: 'CQkJ',
+    p_seed_blob_sha: createHash('sha256').update('one\n').digest('hex'),
+  });
+  expect(error).toBeNull();
+  const editor = new EditorPage(await openAs(ada));
+  await editor.page.goto(`${repo.path}/edit/${FILE}`);
+  await expect(editor.status('The live draft is damaged')).toBeVisible();
+  await editor.page.getByRole('button', { name: 'Start over' }).click();
+  await editor.page.getByRole('dialog').getByRole('button', { name: 'Start over for everyone' }).click();
+  await editor.ready();
+  await editor.expectText('one\n');
+  await editor.append('two');
+  await expect(editor.status('Draft saved')).toBeVisible();
 });
 
 test('live editing uses private channels only', async ({ page }) => {

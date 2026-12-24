@@ -53,6 +53,21 @@ begin
 end
 $$;
 
+-- What p_changes has to say about p_tree.
+create function tests.changes(p_project uuid, p_tree jsonb) returns jsonb
+language sql stable security definer as $$
+  select coalesce(jsonb_agg(jsonb_build_object(
+           'path', x.path,
+           'change_type', case when not x.was then 'added' when x.is then 'modified' else 'deleted' end,
+           'old_path', case when x.was then x.path end, 'new_path', case when x.is then x.path end)), '[]')
+    from (select t.path, t.type = 'file' and t.is_deleted is not true as is,
+                 coalesce((select f.type = 'file' and not f.is_deleted from public.file_tree f
+                            where f.project_id = p_project and f.path = t.path order by f.commit_seq desc limit 1), false) as was
+            from jsonb_to_recordset(p_tree) as t (path text, type text, is_deleted boolean)) x
+   where x.is or x.was
+$$;
+grant execute on function tests.changes(uuid, jsonb) to anon, authenticated;
+
 -- These fixtures write public.users themselves, so skip the trigger from 0005.
 alter table auth.users disable trigger user;
 insert into auth.users (id, email)

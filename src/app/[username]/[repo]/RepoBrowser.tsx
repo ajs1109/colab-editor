@@ -4,6 +4,7 @@ import { notFound } from 'next/navigation';
 import { BookOpen } from 'lucide-react';
 import { type Draft, loadDrafts, type Person } from '@/components/repo/activity';
 import { MarkdownView } from '@/components/repo/MarkdownView';
+import { withTimeLimit } from '@/server/time-limit';
 import { findReadme, pathHref } from '@/components/repo/paths';
 import { decodeParam, isUuid, openRepo, orNotFound } from '@/server/access';
 import { getCommitSummary } from '@/server/commits';
@@ -14,6 +15,7 @@ import RepositoryLayout from './repoLayout';
 
 // Rendering Markdown takes a while; nobody reads this much on the front page.
 const MAX_README_BYTES = 300_000;
+const README_TIME_MS = 2_000;
 
 interface RepoBrowserProps {
   /** Still URL-encoded. */
@@ -85,6 +87,7 @@ export async function RepoBrowser({ username, repo: repoName, commitId }: RepoBr
                 </p>
               ) : (
                 <MarkdownView
+                  run={(work) => withTimeLimit(README_TIME_MS, work)}
                   source={source!}
                   fileHref={(path) => pathHref(repo, path, commitId)}
                   className="p-4 sm:p-6"

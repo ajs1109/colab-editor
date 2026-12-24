@@ -109,6 +109,11 @@ export class RepoConnection {
       connect: (base, mayWrite) => this.connect(path, base, mayWrite),
       commit: ({ message, content: text, ...options }) =>
         commitChanges(username, name, message, [{ action: 'update', path, content: text }], options),
+      resetDraft: async (generation) => {
+        const { error } = await supabase.rpc('collab_reset', { p_project_id: projectId, p_path: path, p_generation: generation });
+        // Someone else was faster.
+        if (error && error.message !== 'stale generation') throw new Error(error.message);
+      },
       loadEditors: async () => {
         const { data, error } = await supabase
           .rpc('collab_drafts', { p_project_id: projectId })

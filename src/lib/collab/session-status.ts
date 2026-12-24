@@ -1,5 +1,5 @@
 import type { FileSessionView } from './file-session';
-import { StoreBusyError } from './store';
+import { DamagedDraftError, StoreBusyError } from './store';
 
 export interface StatusText {
   tone: 'ok' | 'busy' | 'warning' | 'error' | 'quiet';
@@ -7,6 +7,8 @@ export interface StatusText {
   /** What it means for the user, where that isn't obvious. */
   detail?: string;
   canRetry: boolean;
+  /** Only ending the live draft helps, which this user may do. */
+  canStartOver?: boolean;
 }
 
 /** The one line that says how the file is doing. The most serious thing wins. */
@@ -23,6 +25,11 @@ export function describeStatus({ status, lock, changed }: Pick<FileSessionView, 
   }
   if (lock === 'too_large') {
     return { tone: 'warning', label: 'Read-only: larger than 1 MB', canRetry: false };
+  }
+  if (error instanceof DamagedDraftError) {
+    const canStartOver = lock !== 'read';
+    const detail = canStartOver ? 'You can go back to the latest commit.' : 'Someone who can edit the file has to repair it.';
+    return { tone: 'error', label: 'The live draft is damaged', detail, canRetry: true, canStartOver };
   }
   if (state === 'error') {
     const label = lock === 'read' || lock === 'opening' ? 'Can’t open the live draft' : 'Draft not saved';

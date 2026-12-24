@@ -1,5 +1,5 @@
 import { EditorPage, HistoryPage, notFound, RepoPage, visit } from './support/pages';
-import { createAccount, createRepo } from './support/stack';
+import { commitFile, createAccount, createRepo } from './support/stack';
 import { expect, test } from './support/test';
 
 test('create a file, edit and commit it, and see the change in the history', async ({ openAs }) => {
@@ -95,4 +95,13 @@ test('visitors who are not signed in', async ({ page }) => {
   }
   expect((await page.request.post('/api/projects', { data: { name: 'x' } })).status()).toBe(401);
   expect(await visit(page, '/nobody-here/nothing')).toBe(404);
+});
+
+test('a README that would take minutes to format is shown as plain text', async ({ openAs }) => {
+  const ada = await createAccount('ada');
+  const repo = await createRepo(ada);
+  await commitFile(ada, repo, 'README.md', `${'*a _b '.repeat(6_000)}${'b_ a*'.repeat(6_000)}`);
+  const page = await openAs(ada);
+  await page.goto(repo.path);
+  await expect(page.locator('pre').filter({ hasText: '*a _b *a _b' })).toBeVisible();
 });

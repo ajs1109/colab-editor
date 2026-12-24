@@ -10,8 +10,8 @@ const DOT: Record<StatusText['tone'], string> = {
   quiet: 'bg-muted-foreground',
 };
 
-export function SaveStatus({ status, onRetry }: { status: StatusText; onRetry: () => void }) {
-  const { tone, label, detail, canRetry } = status;
+export function SaveStatus({ status, onRetry, onStartOver }: { status: StatusText; onRetry: () => void; onStartOver?: () => void }) {
+  const { tone, label, detail, canRetry, canStartOver } = status;
   return (
     <div className="flex items-center gap-2 text-xs">
       <span className={cn('size-2 shrink-0 rounded-full', DOT[tone])} aria-hidden />
@@ -22,6 +22,11 @@ export function SaveStatus({ status, onRetry }: { status: StatusText; onRetry: (
       {canRetry && (
         <Button variant="outline" size="sm" className="h-6 px-2 text-xs" onClick={onRetry}>
           Retry
+        </Button>
+      )}
+      {canStartOver && (
+        <Button variant="outline" size="sm" className="h-6 px-2 text-xs" onClick={onStartOver}>
+          Start over
         </Button>
       )}
     </div>

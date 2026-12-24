@@ -20,8 +20,8 @@ create function tests.d(path text) returns jsonb language sql as
   $$ select jsonb_build_object('path', path, 'name', substring(path from '[^/]*$'), 'type', 'dir') $$;
 create function tests.gone(path text, type text default 'file') returns jsonb language sql as
   $$ select jsonb_build_object('path', path, 'name', substring(path from '[^/]*$'), 'type', type, 'is_deleted', true) $$;
-create function tests.commit(tree jsonb, changes jsonb default '[]') returns uuid language sql as
-  $$ select public.create_commit(tests.project(), 'm', tests.head(), tree, changes) $$;
+create function tests.commit(tree jsonb, changes jsonb default null) returns uuid language sql as
+  $$ select public.create_commit(tests.project(), 'm', tests.head(), tree, coalesce(changes, tests.changes(tests.project(), tree))) $$;
 -- A commit that must fail
 create function tests.bad(tree jsonb, changes jsonb, state text, message text) returns void language sql as
   $$ select tests.expect_error(format('select tests.commit(%L, %L)', tree, changes), state, message) $$;
@@ -225,6 +225,17 @@ select tests.bad(jsonb_build_array(tests.d('x')), (select jsonb_agg('{}'::jsonb)
 select tests.expect_error('select public.create_commit(tests.project(), repeat(''é'', 32768) || ''x'', tests.head(), jsonb_build_array(tests.d(''x'')), ''[]'')',
                           'PT413', 'message');
 
+-- Nothing may change without being listed.
+select tests.bad(jsonb_build_array(tests.f('new', 'n')), '[]', 'PT422', 'does not mention "new"');
+select tests.bad(jsonb_build_array(tests.f('b.txt', 'changed')), '[]', 'PT422', 'does not mention "b.txt"');
+select tests.bad(jsonb_build_array(tests.gone('b.txt')), '[]', 'PT422', 'does not mention "b.txt"');
+select tests.bad(jsonb_build_array(tests.f('b.txt', 'changed'), tests.f('new', 'n')),
+                 '[{"path": "b.txt", "change_type": "modified", "old_path": "b.txt", "new_path": "b.txt"}]', 'PT422', 'does not mention "new"');
+-- A renamed file is gone from its old path.
+select tests.bad(jsonb_build_array(tests.f('c.txt', 'c')),
+                 '[{"path": "c.txt", "change_type": "renamed", "old_path": "b.txt", "new_path": "c.txt"}]', 'PT422', 'inconsistent change for "c.txt"');
+select tests.bad(jsonb_build_array(tests.d(repeat('a/', 50) || 'a')), '[]', 'PT422', 'more than 50 levels');
+
 -- The last step fails: everything before it is undone. The other failures above count as well.
 select tests.bad(jsonb_build_array(tests.f('n', 'text never stored')),
                  '[{"path": "n", "change_type": "added", "new_path": "n"}, {"path": "zz", "change_type": "added", "new_path": "zz"}]',
@@ -247,6 +258,9 @@ select tests.commit(jsonb_build_array(tests.f(p, ''))) from unnest(array[
   repeat('é', 127) || 'x',                          -- segment of 255 bytes
   repeat(repeat('é', 127) || '/', 4) || 'abcd',     -- 1024 bytes
   '...', '.env', ' spaced name ', 'ünï/😀', 'a%b?#''"']) p;
+select tests.commit(jsonb_build_array(tests.d(repeat('a/', 49) || 'a'))); -- 50 levels
+-- What doesn't change need not be listed.
+select tests.commit(jsonb_build_array(tests.f('.env', ''), tests.gone('never there'), tests.gone('x', 'dir')), '[]');
 select tests.expect_rows('select public.create_commit(tests.project(), repeat(''é'', 32768), tests.head(), jsonb_build_array(tests.d(''x'')), ''[]'')', 1);
 
 rollback;

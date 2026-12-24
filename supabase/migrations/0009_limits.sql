@@ -9,8 +9,7 @@
 -- meant for the user. Without a signed-in user (migrations, the dashboard, the service role)
 -- nothing is limited, but storage is still counted.
 --
--- Whoever is above a limit already keeps everything, and can read, delete, and commit
--- anything that stores no new content.
+-- Whoever is above a limit already keeps everything, and can read and delete.
 --
 -- Lock order, to rule out deadlocks: project row, rate_counters, draft rows by path, and last
 -- the per-owner advisory locks, after which nothing waits for anything any more. Every function
@@ -45,7 +44,7 @@ insert into public.limits (name, max, per, note) values
   ('username_changes',          10, '30 days',  'names given up by one person; each is on hold for 90 days'),
   ('live_edits_minute',       1200, '1 minute', 'live edits by one person in one file; one over 32 KB counts once per started 32 KB'),
   ('projects_owned',           500, null, 'projects of one owner'),
-  ('project_bytes',      524288000, null, 'contents of all versions of all files in one project, each stored once'),
+  ('project_bytes',      524288000, null, 'one project: contents of all versions of its files, each stored once, and its history'),
   ('owner_bytes',       2147483648, null, 'the same for all projects of one owner'),
   ('project_drafts',          2000, null, 'live drafts in one project'),
   ('project_draft_bytes', 268435456, null, 'live drafts in one project, each rounded up to 64 KB'),
@@ -278,7 +277,7 @@ create or replace trigger limit_commits before insert on public.commits
 
 -- 5. Stored contents --------------------------------------------------------------
 
--- Size of a project's blobs. They are deleted only together with their project.
+-- Size of a project's blobs and of its history. Both are deleted only together with the project.
 create table if not exists public.project_storage (
   project_id    uuid   primary key references public.projects (id) on delete cascade,
   bytes         bigint not null default 0,
@@ -299,9 +298,23 @@ $$;
 create or replace trigger count_blob after insert on public.blobs
   for each row execute function public.count_blob();
 
+-- What the history takes up besides the blobs, roughly: the rows of one commit in commits,
+-- file_tree and file_changes with their indexes. Together they hold a path about six times.
+create or replace function public.history_bytes(p_commit_id uuid) returns bigint
+language sql stable security definer set search_path = '' as $$
+  select 500 + coalesce((select octet_length(c.message) from public.commits c where c.id = p_commit_id), 0)
+             + (select coalesce(sum(500 + 6 * octet_length(f.path)), 0) from public.file_tree f where f.commit_id = p_commit_id)
+$$;
+
 -- After the trigger exists, which keeps other writers out until this migration is done.
 insert into public.project_storage as s (project_id, bytes, checked_bytes)
-select b.project_id, sum(b.size), sum(b.size) from public.blobs b group by b.project_id
+select p.id, t.bytes, t.bytes
+  from public.projects p
+ cross join lateral (
+   select (select coalesce(sum(b.size), 0) from public.blobs b where b.project_id = p.id)
+        + (select coalesce(sum(500 + octet_length(c.message)), 0) from public.commits c where c.project_id = p.id)
+        + (select coalesce(sum(500 + 6 * octet_length(f.path)), 0) from public.file_tree f where f.project_id = p.id) as bytes) t
+ where t.bytes > 0
 on conflict (project_id) do update set bytes = excluded.bytes, checked_bytes = excluded.checked_bytes
  where (s.bytes, s.checked_bytes) is distinct from (excluded.bytes, excluded.checked_bytes);
 
@@ -317,11 +330,14 @@ begin
                               (select count(*) from public.file_tree f where f.commit_id = new.head_commit_id));
   end if;
 
-  update public.project_storage s set checked_bytes = s.bytes
-   where s.project_id = new.id and s.bytes > s.checked_bytes
+  insert into public.project_storage as s (project_id, bytes) values (new.id, public.history_bytes(new.head_commit_id))
+  on conflict (project_id) do update set bytes = s.bytes + excluded.bytes;
+  update public.project_storage s set checked_bytes = s.bytes where s.project_id = new.id
   returning s.bytes into v_bytes;
-  if not found or auth.uid() is null then
-    return null; -- no new content
+  -- Deleting files is always possible, and so is creating a project without any.
+  if auth.uid() is null
+     or not exists (select 1 from public.file_tree f where f.commit_id = new.head_commit_id and not f.is_deleted) then
+    return null;
   end if;
 
   if v_bytes > public.limit_max('project_bytes') then
@@ -584,11 +600,59 @@ create or replace trigger limit_user_avatar before update of avatar on public.us
 create or replace trigger limit_project_description before insert or update of description on public.projects
   for each row execute function public.limit_text('description', '4000');
 
--- 10. Who may call them ---------------------------------------------------------------
+-- 10. What estimates give away -------------------------------------------------------------
+-- The API answers "Prefer: count=planned" with the planner's estimate of how many rows match a
+-- filter. It comes from statistics on the whole table, before row-level security: by asking for
+-- "path like 'a%'" and so on, anybody could spell out paths in private projects. So keep no
+-- statistics on columns with texts of users. The queries on them all go through indexes that
+-- begin with the project or the commit, and don't need any.
+do $$
+declare
+  c record;
+  v_triggers text[];
+  v_sql text;
+begin
+  for c in
+    select a.attrelid::regclass as tab, a.attrelid, a.attname, a.attnum, a.attstattarget,
+           format_type(a.atttypid, a.atttypmod) as type,
+           exists (select 1 from pg_catalog.pg_stats s
+                    where s.schemaname = 'public' and s.tablename = t.tab and s.attname = a.attname) as has_statistics
+      from (values ('projects', array['name', 'description', 'readme']),
+                   ('commits', array['message']),
+                   ('file_tree', array['path', 'name', 'content', 'extension', 'mime_type', 'blob_sha']),
+                   ('file_changes', array['old_path', 'new_path', 'old_content', 'new_content', 'old_blob_sha', 'new_blob_sha']),
+                   ('blobs', array['sha256', 'content'])) t (tab, cols)
+      join pg_catalog.pg_attribute a on a.attrelid = to_regclass('public.' || t.tab) and a.attname = any (t.cols)
+     where not a.attisdropped
+  loop
+    if c.attstattarget is distinct from 0 then
+      execute format('alter table %s alter column %I set statistics 0', c.tab, c.attname);
+    end if;
+    -- That only stops new ones from being collected. Changing the type, even to the same one,
+    -- removes those that exist. It is refused while a trigger is "of" the column.
+    if c.has_statistics then
+      select coalesce(array_agg(pg_catalog.pg_get_triggerdef(g.oid)), '{}') into v_triggers
+        from pg_catalog.pg_trigger g
+       where g.tgrelid = c.attrelid and not g.tgisinternal and c.attnum = any (g.tgattr::int2[]);
+      for v_sql in select format('drop trigger %I on %s', g.tgname, c.tab)
+                     from pg_catalog.pg_trigger g
+                    where g.tgrelid = c.attrelid and not g.tgisinternal and c.attnum = any (g.tgattr::int2[]) loop
+        execute v_sql;
+      end loop;
+      execute format('alter table %s alter column %I type %s', c.tab, c.attname, c.type);
+      foreach v_sql in array v_triggers loop
+        execute v_sql;
+      end loop;
+    end if;
+  end loop;
+end
+$$;
+
+-- 11. Who may call them ---------------------------------------------------------------
 
 revoke all on function
   public.limit_max(text), public.check_rate(text, text, text, bigint), public.clean_rate_counters(),
-  public.mailbox_key(text), public.limit_projects(), public.limit_commits(), public.count_blob(),
+  public.mailbox_key(text), public.limit_projects(), public.limit_commits(), public.count_blob(), public.history_bytes(uuid),
   public.limit_storage(), public.limit_username_changes(), public.can_add_avatar(),
   public.limit_text(), public.track_draft(), public.limit_drafts(), public.collab_spend(uuid, text, bigint, integer),
   public.invite_member(uuid, text, text, text),

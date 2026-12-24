@@ -513,7 +513,7 @@ test('thousands of files', async ({ openAs }) => {
       p_message: 'More',
       p_parent_commit_id: project.data!.head_commit_id,
       p_tree: paths.map((path) => ({ path, name: path.split('/').pop(), type: 'file', content: '' })),
-      p_changes: [],
+      p_changes: paths.map((path) => ({ path, change_type: 'added', new_path: path })),
     });
     expect(error).toBeNull();
   }

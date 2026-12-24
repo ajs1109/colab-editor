@@ -13,7 +13,7 @@ create function tests.gone(path text, type text default 'file') returns jsonb la
 create function tests.doc(path text, generation integer, seq bigint) returns jsonb language sql as
   $$ select jsonb_build_object('path', path, 'generation', generation, 'seq', seq) $$;
 create function tests.commit(tree jsonb, docs jsonb default null, force boolean default false) returns uuid language sql as
-  $$ select public.create_commit(tests.project(), 'm', tests.head(), tree, '[]', docs, force) $$;
+  $$ select public.create_commit(tests.project(), 'm', tests.head(), tree, tests.changes(tests.project(), tree), docs, force) $$;
 create function tests.commit_error(tree jsonb, docs jsonb default null, force boolean default false) returns text language sql as
   $$ select tests.error_of(format('select tests.commit(%L, %L, %L)', tree, docs, force)) $$;
 -- "path:generation:base text" of the drafts in the last announcement
@@ -196,7 +196,7 @@ update public.projects set closed = null where id = tests.project();
 select tests.act('a3');
 -- With the arguments of the old version, by name as the API does
 select tests.expect_rows('select public.create_commit(p_project_id => tests.project(), p_message => ''m'', p_parent_commit_id => tests.head(),
-                                                      p_tree => jsonb_build_array(tests.f(''a.txt'', ''m'')), p_changes => ''[]'')', 1);
+                                                      p_tree => jsonb_build_array(tests.f(''a.txt'', ''m'')), p_changes => tests.changes(tests.project(), jsonb_build_array(tests.f(''a.txt'', ''m''))))', 1);
 select tests.logout();
 select tests.expect_rows('select 1 from pg_proc where proname = ''create_commit''', 1);
 

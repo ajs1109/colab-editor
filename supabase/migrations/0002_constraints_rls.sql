@@ -128,6 +128,11 @@ create unique index if not exists projects_created_by_lower_name_key on public.p
 create unique index if not exists project_members_project_id_user_id_key on public.project_members (project_id, user_id);
 create unique index if not exists commits_project_seq_key on public.commits (project_id, seq);
 create index if not exists file_tree_project_path_seq_idx on public.file_tree (project_id, path, commit_seq desc);
+-- For the foreign keys. Without them, deleting a project reads these tables once per deleted row.
+create index if not exists file_changes_file_id_idx on public.file_changes (file_id);
+create index if not exists commits_parent_commit_id_idx on public.commits (parent_commit_id);
+create index if not exists commits_committer_id_idx on public.commits (committer_id);
+create index if not exists projects_head_commit_id_idx on public.projects (head_commit_id);
 
 -- 5. Name rules ---------------------------------------------------------------
 -- Triggers rather than checks, so a row with an old-style name can still have its

@@ -1,6 +1,23 @@
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { ToastAction } from '@/components/ui/toast';
+import { toast } from '@/components/ui/use-toast';
 import type { LostEdits } from '../_lib/repo-connection';
-import { CopyText } from './CopyText';
+import { CopyText, downloadText } from './CopyText';
+
+/** The same on another page. Stays until it is closed. */
+export function announceLostEdits({ path, text }: LostEdits) {
+  toast({
+    variant: 'destructive',
+    title: 'Your last edits were not saved',
+    description: `The latest edits in ${path} could not be stored when you left it.`,
+    duration: Infinity,
+    action: (
+      <ToastAction altText="Download the text" onClick={() => downloadText(text, path.split('/').pop()!)}>
+        Download
+      </ToastAction>
+    ),
+  });
+}
 
 /** The connection broke at the very moment when a file was left. */
 export function LostEditsDialog({ lost, onClose }: { lost: LostEdits | null; onClose: () => void }) {

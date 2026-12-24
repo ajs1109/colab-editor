@@ -1,4 +1,5 @@
 import * as fc from 'fast-check';
+import * as encoding from 'lib0/encoding';
 import { describe, expect, it, vi } from 'vitest';
 import * as Y from 'yjs';
 import { listPeers } from './peers';
@@ -55,6 +56,34 @@ describe('loading', () => {
     a.transport.setOnline(true);
     await room.clock.advance(200);
     expect(textOf(a)).toBe('seed more');
+  });
+
+  it('is not stopped by an entry that Yjs crashes on', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const room = new Room();
+    room.server.reset(createSeed('draft'));
+    const id = (clock: number) => Y.createID(77, clock);
+    const forge = (origin: Y.ID | null, rightOrigin: Y.ID | null) => {
+      const item = new Y.Item(id(0), null, origin, null, rightOrigin, null, null, new Y.ContentString('x'));
+      const encoder = new Y.UpdateEncoderV1();
+      [1, 1, 77, 0].forEach((n) => encoding.writeVarUint(encoder.restEncoder, n));
+      item.write(encoder, 0);
+      encoding.writeVarUint(encoder.restEncoder, 0); // no deletions
+      return encoder.toUint8Array();
+    };
+    for (const update of [forge(id(0), null), forge(id(5), null), forge(null, id(0)), forge(null, id(5))]) {
+      expect(() => Y.applyUpdate(new Y.Doc(), update)).toThrow();
+      expect(isValidUpdate(update)).toBe(false);
+      room.server.push(1, update);
+    }
+    const a = room.join();
+    await room.clock.advance(100);
+    expect(textOf(a)).toBe('draft');
+    a.provider.text.insert(0, 'my ');
+    await room.clock.advance(5_000);
+    expect(a.provider.getStatus()).toMatchObject({ state: 'saved', unsaved: false });
+    expect(warn).toHaveBeenCalled();
+    warn.mockRestore();
   });
 
   it('skips a malformed log entry but refuses a damaged start', async () => {

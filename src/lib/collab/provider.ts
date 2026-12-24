@@ -22,7 +22,14 @@ import {
   isValidUpdate,
   snapshotCovers,
 } from './protocol';
-import { type CollabStore, StaleGenerationError, type StoreCursor, type StoreState, StoreRejectedError } from './store';
+import {
+  type CollabStore,
+  DamagedDraftError,
+  StaleGenerationError,
+  type StoreCursor,
+  StoreRejectedError,
+  type StoreState,
+} from './store';
 import { TEXT_NAME, createSeed } from './text';
 import type { CollabTransport } from './transport';
 
@@ -649,13 +656,25 @@ export class CollabProvider {
 
     // One bad log entry must not lock everyone out of the file, but without its start the doc
     // would look empty and a commit would wipe the file.
-    if (state.snapshot && !isValidUpdate(state.snapshot)) throw new StoreRejectedError('The live draft is damaged');
-    const updates = state.updates.filter(isValidUpdate);
-    if (updates.length < state.updates.length) console.warn('collab: skipped malformed entries in the live draft');
+    if (state.snapshot && !isValidUpdate(state.snapshot)) throw new DamagedDraftError(state.generation);
+    let skipped = 0;
     this.doc.transact(() => {
-      if (state.snapshot) Y.applyUpdate(this.doc, state.snapshot, FROM_STORE);
-      updates.forEach((update) => Y.applyUpdate(this.doc, update, FROM_STORE));
+      try {
+        if (state.snapshot) Y.applyUpdate(this.doc, state.snapshot, FROM_STORE);
+      } catch {
+        throw new DamagedDraftError(state.generation);
+      }
+      for (const update of state.updates) {
+        // Whether Yjs can apply a forged entry can depend on what is in the doc already.
+        try {
+          if (isValidUpdate(update)) Y.applyUpdate(this.doc, update, FROM_STORE);
+          else skipped++;
+        } catch {
+          skipped++;
+        }
+      }
     }, FROM_STORE);
+    if (skipped) console.warn(`collab: skipped ${skipped} malformed entries in the live draft`);
     this.seq = Math.max(this.seq, state.seq);
 
     if (this.generation === null) {

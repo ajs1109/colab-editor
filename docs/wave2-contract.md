@@ -110,6 +110,7 @@ public.collab_open(p_project_id uuid, p_path text, p_seed text, p_seed_blob_sha 
   -- null | { generation, snapshot|null, updates: [base64…], seq, logLength, baseBlobSha, dirty }
 public.collab_push(p_project_id uuid, p_path text, p_generation integer, p_update text) returns jsonb  -- { seq, logLength }
 public.collab_compact(p_project_id uuid, p_path text, p_generation integer, p_snapshot text, p_through_seq bigint) returns void
+public.collab_reset(p_project_id uuid, p_path text, p_generation integer) returns void  -- ends an unreadable draft
 public.collab_drafts(p_project_id uuid) returns table (path text, updated_at timestamptz, editors jsonb)
   -- files with uncommitted live edits, and who made them (id, name, avatar)
 ```

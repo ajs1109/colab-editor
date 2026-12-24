@@ -24,7 +24,7 @@ import type { FileMemory } from './CodeEditor';
 import { FileEditor, NO_STATE } from './FileEditor';
 import { FilesPanel } from './FilesPanel';
 import type { FileTreeHandle, TreeAction } from './FileTree';
-import { LostEditsDialog } from './LostEditsDialog';
+import { LostEditsDialog, announceLostEdits } from './LostEditsDialog';
 
 const SIDEBAR_KEY = 'editor-files';
 
@@ -79,7 +79,12 @@ export default function EditPage({ repo, file, writers }: EditPageProps) {
   };
 
   useEffect(() => {
-    if (connection) connection.onLostEdits = setLost;
+    if (!connection) return;
+    connection.onLostEdits = setLost;
+    // The user went to another page of the app, where this one can't show a dialog any more.
+    return () => {
+      connection.onLostEdits = announceLostEdits;
+    };
   }, [connection]);
 
   const openFoldersOf = useCallback((target: string) => {

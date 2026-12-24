@@ -73,6 +73,14 @@ export class StoreRejectedError extends Error {
   }
 }
 
+/** What is stored can't be read. Only ending the draft (`collab_reset`) helps. */
+export class DamagedDraftError extends StoreRejectedError {
+  constructor(readonly generation: number) {
+    super('The live draft is damaged');
+    this.name = 'DamagedDraftError';
+  }
+}
+
 /** The committed text offered as the first version of a draft is no longer the latest one. */
 export class SeedOutdatedError extends StoreRejectedError {
   constructor() {

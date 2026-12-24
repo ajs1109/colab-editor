@@ -20,7 +20,7 @@ create function tests.compact(path text, content text, through bigint) returns t
   select format('select public.collab_compact(tests.project(), %L, 1, %L, %s)', path, tests.b64(content), through)
 $$;
 create function tests.commit(path text, docs text) returns text language sql as $$
-  select format('select public.create_commit(tests.project(), ''m'', tests.head(), %L, ''[]'', %L)',
+  select format('select public.create_commit(tests.project(), ''m'', tests.head(), t, tests.changes(tests.project(), t), %2$L) from (select %1$L::jsonb) x (t)',
                 jsonb_build_array(jsonb_build_object('path', path, 'name', path, 'type', 'file', 'content', 'text of ' || path)), docs)
 $$;
 grant execute on all functions in schema tests to anon, authenticated;
@@ -117,7 +117,7 @@ select tests.expect_rows(tests.compact('d', 'short', 3), 1);
 select tests.expect_value('tests.size(''d'')', '0/0/1');
 -- And so is committing, which keeps a draft that is listed and ends one whose file is deleted.
 select tests.expect_rows(tests.commit('c', '[{"path": "c", "generation": 1, "seq": 2}]'), 1);
-select tests.expect_rows('select public.create_commit(tests.project(), ''m'', tests.head(), ''[{"path": "c", "name": "c", "type": "file", "is_deleted": true}]'', ''[]'')', 1);
+select tests.expect_rows('select public.create_commit(tests.project(), ''m'', tests.head(), ''[{"path": "c", "name": "c", "type": "file", "is_deleted": true}]'', ''[{"path": "c", "change_type": "deleted", "old_path": "c"}]'')', 1);
 select tests.expect_value('tests.size(''c'')', '0/0/-');
 select tests.expect_error(tests.push_bytes('d', 65536), 'PT413', 'take up too much space');
 

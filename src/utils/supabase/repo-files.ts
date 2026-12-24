@@ -111,6 +111,7 @@ export const MAX_COMMIT_ROWS = 500;
 export const MAX_MESSAGE_BYTES = 65_536;
 const MAX_PATH_BYTES = 1024;
 const MAX_SEGMENT_BYTES = 255;
+const MAX_SEGMENTS = 50;
 
 const byteLength = (text: string) => Buffer.byteLength(text, 'utf8');
 const sha256 = (text: string) => createHash('sha256').update(text, 'utf8').digest('hex');
@@ -132,6 +133,7 @@ function checkedPath(input: string): string {
     /[\u0000-\u001f\u007f-\u009f\\]/.test(path) ||
     !isStorable(path) ||
     byteLength(path) > MAX_PATH_BYTES ||
+    path.split('/').length > MAX_SEGMENTS ||
     path.split('/').some((part) => part === '..' || byteLength(part) > MAX_SEGMENT_BYTES)
   ) {
     throw new RepoError(`Invalid path "${input.slice(0, 200)}"`, 422);

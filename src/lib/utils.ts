@@ -10,5 +10,11 @@ export function safeRedirectPath(next: string | null | undefined, fallback = '/p
   if (!next || !next.startsWith('/') || next.startsWith('//')) return fallback;
   // Browsers drop tabs and newlines and read "\\" as "/", so "/\t/evil.com" means "//evil.com".
   if (/[\u0000-\u001f\u007f\\]/.test(next)) return fallback;
-  return next;
+  // "/.//evil.com" is a path of this site, but routers shorten it to "//evil.com".
+  try {
+    const url = new URL(next, 'http://here.invalid');
+    return url.host === 'here.invalid' && !url.pathname.startsWith('//') ? next : fallback;
+  } catch {
+    return fallback;
+  }
 }

@@ -49,6 +49,7 @@ export function FileEditor({ repo, connection, monaco, file, memory, fontSize, p
   const { toast } = useToast();
   const [message, setMessage] = useState(memory.message);
   const [isConfirmingDiscard, setIsConfirmingDiscard] = useState(false);
+  const [isStartingOver, setIsStartingOver] = useState(false);
   const [isReviewing, setIsReviewing] = useState(false);
   const committedText = useMemo(() => toFileVersion(file.content, null, '').text, [file.content]);
   const errorId = useId();
@@ -140,7 +141,7 @@ export function FileEditor({ repo, connection, monaco, file, memory, fontSize, p
       ) : (
         <>
           <div className="flex flex-wrap items-center gap-x-4 gap-y-2 border-b bg-muted/40 px-3 py-2 sm:px-4">
-            <SaveStatus status={view ? describeStatus(view) : { tone: 'busy', label: 'Opening…', canRetry: false }} onRetry={() => session?.retry()} />
+            <SaveStatus status={view ? describeStatus(view) : { tone: 'busy', label: 'Opening…', canRetry: false }} onRetry={() => session?.retry()} onStartOver={() => setIsStartingOver(true)} />
             {view?.changed && (
               <p className="flex min-w-0 flex-1 items-center gap-1 text-xs text-muted-foreground">
                 <span className="truncate" title={listNames(view.changedBy, myId) || undefined}>
@@ -237,6 +238,19 @@ export function FileEditor({ repo, connection, monaco, file, memory, fontSize, p
         confirmText="Discard for everyone"
         confirmVariant="destructive"
       />
+      <ConfirmDialog
+        open={isStartingOver}
+        onOpenChange={setIsStartingOver}
+        onConfirm={() =>
+          session?.startOver().catch((error: Error) =>
+            toast({ variant: 'destructive', title: 'Could not start over', description: error.message })
+          )
+        }
+        title="Go back to the latest commit?"
+        description="The stored edits of this file can’t be read any more. Starting over removes them for everyone. If someone still has the file open, they can copy their text first."
+        confirmText="Start over for everyone"
+        confirmVariant="destructive"
+      />
     </div>
   );
 }
@@ -245,9 +259,9 @@ export function FileEditor({ repo, connection, monaco, file, memory, fontSize, p
  * Leaving a file stores its last edits, so there is nothing to ask, unless they can't be stored
  * at the moment or there is text that only this tab has.
  */
-function questionBeforeLeaving({ unsafe, status, conflict, gone, committing }: FileSessionView): string | null {
+function questionBeforeLeaving({ unsafe, status, lock, conflict, gone, committing }: FileSessionView): string | null {
   if (committing) return 'The commit isn’t finished, and you wouldn’t see whether it worked. Leave this file anyway?';
-  const isStuck = status.state === 'offline' || status.state === 'error';
+  const isStuck = status.state === 'offline' || status.state === 'error' || !!lock;
   return unsafe && (isStuck || !!conflict || !!gone?.changed)
     ? 'Some of your edits aren’t saved and would be lost. Leave this file anyway?'
     : null;
