@@ -3,7 +3,7 @@ import { NextResponse } from 'next/server';
 import { validateDescription, validateProjectName } from '@/app/new-project/validation';
 import { openRepo } from '@/server/access';
 import { errorResponse, failure, readObject } from '@/server/api';
-import { repoPath } from '@/server/members';
+import { repoPath } from '@/utils/projects';
 import { RepoError } from '@/utils/supabase/repo-files';
 
 interface Context {

@@ -1,4 +1,4 @@
-import { repoPath } from '@/server/members';
+import { repoPath } from '@/utils/projects';
 import RepositoryLayout from '../repoLayout';
 import { loadSettings } from './load';
 import { SettingsNav } from './SettingsNav';

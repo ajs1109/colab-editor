@@ -1,7 +1,6 @@
 'use client';
 import { useEffect, useState } from 'react';
 import {
-  CircleUser,
   CreditCard,
   LogOut,
   Mail,
@@ -19,7 +18,8 @@ import {
 } from '@/components/ui/dropdown-menu';
 import Link from 'next/link';
 import { Button } from './ui/button';
-import Image from 'next/image';
+import { UserAvatar } from './Avatar';
+import { useUserStore } from '@/stores/userStore';
 import { auth } from '@/utils/auth';
 import { usePathname, useRouter } from 'next/navigation';
 import { useToast } from './ui/use-toast';
@@ -58,6 +58,9 @@ export function UserMenu({ user }: UserMenuProps) {
   const router = useRouter();
   const { toast } = useToast();
   const invitations = usePendingInvitations(user.id);
+  // Remembered from the last visit, so make sure that it is this user's.
+  const stored = useUserStore((state) => state.user);
+  const profile = stored?.id === user.id ? stored : null;
 
   const handleSignOut = async () => {
     try {
@@ -81,17 +84,7 @@ export function UserMenu({ user }: UserMenuProps) {
           size="icon"
           className="relative h-9 w-9 rounded-full border bg-background"
         >
-          {user.user_metadata.avatar_url ? (
-            <Image
-              src={user.user_metadata.avatar_url}
-              alt={user.email || ''}
-              fill
-              className="rounded-full object-cover"
-              referrerPolicy="no-referrer"
-            />
-          ) : (
-            <CircleUser className="h-5 w-5" />
-          )}
+          <UserAvatar src={profile?.avatar} name={profile?.name ?? user.email} size={34} />
           {invitations > 0 && (
             <span
               aria-hidden
@@ -111,7 +104,7 @@ export function UserMenu({ user }: UserMenuProps) {
         <DropdownMenuLabel className="font-normal">
           <div className="flex flex-col space-y-1">
             <p className="text-sm font-medium leading-none">
-              {user.user_metadata.full_name || user.email}
+              {profile?.name ?? user.email}
             </p>
             <p className="text-xs leading-none text-muted-foreground">
               {user.email}

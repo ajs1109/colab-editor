@@ -2,6 +2,7 @@
 // in supabase/migrations/0008_invites.sql.
 import 'server-only';
 
+import { repoPath } from '@/utils/projects';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { createClient } from '@/utils/supabase/server';
 import { RepoError } from '@/utils/supabase/repo-files';
@@ -47,11 +48,6 @@ export interface Membership {
   role: MemberRole;
   project: string;
   owner: string;
-}
-
-/** The path of a repository. */
-export function repoPath(owner: string, name: string): string {
-  return `/${encodeURIComponent(owner)}/${encodeURIComponent(name)}`;
 }
 
 function check(error: { message: string } | null): void {

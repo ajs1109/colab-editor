@@ -4,7 +4,6 @@ import {
   callbackUrl,
   postSignInPath,
 } from '@/app/auth/flow';
-import { useAccessStore } from '@/stores/useAccessStore';
 import { supabase } from '../lib/apiClient';
 import { revealsAccount, revealsAccountOnReset } from './auth-errors';
 
@@ -72,7 +71,6 @@ export const auth = {
 
   async signOut() {
     const { error } = await supabase.auth.signOut();
-    useAccessStore.getState().reset();
     if (error) throw { message: error.message, status: error.status };
   },
 

@@ -9,7 +9,6 @@ import { useEffect, useState } from 'react';
 import { createClient } from '@/lib/apiClient';
 import type { User } from '@supabase/supabase-js';
 import { usePathname } from 'next/navigation';
-import { useAccessStore } from '@/stores/useAccessStore';
 import { useUserStore } from '@/stores/userStore';
 import { users } from '@/utils/users';
 
@@ -63,7 +62,6 @@ export const Header = ({ className }: HeaderProps) => {
       data: { subscription },
     } = supabase.auth.onAuthStateChange((_event, session) => {
       if (!session) {
-        useAccessStore.getState().reset(); // Reset when session ends
         setIUser(null); // Clear user store
       }
       void showUser(session?.user ?? null);
