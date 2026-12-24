@@ -1,32 +1,14 @@
-import { createClient } from "@/lib/apiClient";
+import { sendJson } from './api';
 
-const supabase = createClient();
-
-// Row-level security hides rows the user may not change, and changing none of them is
-// not an error for PostgREST, so check that something was changed.
-function assertChanged(result: { data: unknown[] | null; error: unknown }) {
-  if (result.error) throw result.error;
-  if (!result.data?.length) throw new Error("Project not found, or not allowed");
+/** Path of a repository page. `owner` is the owner's username, not the visitor's. */
+export function repoPath(owner: string, name: string): string {
+  return `/${encodeURIComponent(owner)}/${encodeURIComponent(name)}`;
 }
 
-async function setClosed(projectId: string, closed: boolean) {
-  assertChanged(
-    await supabase
-      .from("projects")
-      .update({ closed, updated_at: new Date() })
-      .eq("id", projectId)
-      .select("id")
-  );
-}
-
+/** Changes made through the repository API. They throw ApiError. */
 export const projects = {
-  management: {
-    delete: async (projectId: string) => {
-      assertChanged(
-        await supabase.from("projects").delete().eq("id", projectId).select("id")
-      );
-    },
-    close: (projectId: string) => setClosed(projectId, true),
-    reopen: (projectId: string) => setClosed(projectId, false),
-  },
+  setClosed: (owner: string, name: string, closed: boolean) =>
+    sendJson<{ url: string }>('PATCH', `/api/repo${repoPath(owner, name)}`, { closed }),
+  delete: (owner: string, name: string) =>
+    sendJson<{ ok: true }>('DELETE', `/api/repo${repoPath(owner, name)}`, { confirm: name }),
 };
