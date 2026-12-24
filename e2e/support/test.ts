@@ -80,9 +80,16 @@ export const test = base.extend<Fixtures>({
   },
 });
 
+// Monaco marks the other places of a word 50 ms after the cursor moved. If the file is left before
+// that, it leaves a promise rejected with "Canceled", which is harmless but can't be caught from outside.
+const LEFT_BY_MONACO = /^uncaught: .*Canceled: Canceled\n\s+at cancel \(.*\/monaco-editor@.*\n\s+at dispose \(/;
+
 async function prepare(context: BrowserContext, problems: string[]) {
   await stayLocal(context, problems);
-  context.on('weberror', (error) => problems.push(`uncaught: ${error.error().stack}`));
+  context.on('weberror', (error) => {
+    const problem = `uncaught: ${error.error().stack}`;
+    if (!LEFT_BY_MONACO.test(problem)) problems.push(problem);
+  });
   context.on('response', (response) => {
     if (response.status() >= 500) problems.push(`${response.status()} from ${response.url()}`);
   });

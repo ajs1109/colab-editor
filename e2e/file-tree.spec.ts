@@ -9,13 +9,6 @@ import { expect, test } from './support/test';
 
 const FILES = { 'src/a.txt': 'text of a\n', 'src/b.txt': 'text of b\n', 'src/deep/c.txt': 'text of c\n', 'zoo.txt': 'text of zoo\n' };
 
-// Monaco marks the other places of a word 50 ms after the cursor moved. If the file is left before
-// that, it leaves a promise rejected with "Canceled", which is harmless but can't be caught from outside.
-const LEFT_BY_MONACO = /^uncaught: .*Canceled: Canceled\n\s+at cancel \(.*\/monaco-editor@.*\n\s+at dispose \(/;
-test.afterEach(({ problems }) => {
-  problems.splice(0, problems.length, ...problems.filter((problem) => !LEFT_BY_MONACO.test(problem)));
-});
-
 async function open(page: Page, repo: Repo, file: string) {
   const editor = new EditorPage(page);
   await editor.open(repo, file);
