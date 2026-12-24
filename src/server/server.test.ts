@@ -2,12 +2,24 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createFakeSupabase, type FakeDb } from '@/test/fake-supabase';
 import { createClient } from '@/utils/supabase/server';
-import { openRepo } from './access';
+import { openRepo, orNotFound, withUsername } from './access';
 import { getCommit, getCommits } from './commits';
-import { getMyProjects, getProject, listFiles } from './projects';
-import { getMyProfile, getPublicProfile } from './users';
+import { getMyProjects, getProject, getProjectsOf, listFiles } from './projects';
+import { getMyProfile, getPublicProfile, getUsername } from './users';
 
 vi.mock('@/utils/supabase/server', () => ({ createClient: vi.fn() }));
+let requestPath: string | null = null;
+vi.mock('next/headers', () => ({
+  headers: async () => new Headers(requestPath ? { 'x-request-path': requestPath } : {}),
+}));
+vi.mock('next/navigation', () => ({
+  notFound: () => {
+    throw new Error('404');
+  },
+  redirect: (to: string) => {
+    throw new Error(`redirect ${to}`);
+  },
+}));
 vi.mock('@/utils/supabase/repo-files', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/utils/supabase/repo-files')>()),
   getFilesAtCommit: vi.fn(async () => [
@@ -24,6 +36,8 @@ const ELSEWHERE = uuid(13);
 
 let db: FakeDb;
 let selects: { table: string; columns: string }[];
+/** What the database function current_username knows. */
+let oldNames: Record<string, string>;
 
 function signIn(userId: string | null) {
   selects = [];
@@ -39,10 +53,16 @@ function signIn(userId: string | null) {
   };
   const user = userId && { id: userId, email: `${userId}@example.com` };
   const auth = { getUser: async () => ({ data: { user }, error: null }) };
-  vi.mocked(createClient).mockResolvedValue({ from, auth } as any);
+  const rpc = async (name: string, args: any) =>
+    name === 'current_username'
+      ? { data: oldNames[args.p_old_name.toLowerCase()] ?? null, error: null }
+      : { data: null, error: { message: `unexpected rpc ${name}` } };
+  vi.mocked(createClient).mockResolvedValue({ from, auth, rpc } as any);
 }
 
 beforeEach(() => {
+  oldNames = { lovelace: 'ada' };
+  requestPath = null;
   const user = { id: OWNER, name: 'ada', avatar: null };
   db = {
     users: [user, { id: OTHER, name: 'bob', avatar: null }],
@@ -102,6 +122,39 @@ describe('openRepo', () => {
   });
 });
 
+describe('old usernames in repository addresses', () => {
+  const visit = (path: string) => {
+    requestPath = path;
+    const [, username, repo] = path.split(/[/?]/);
+    return orNotFound(openRepo(username, repo));
+  };
+
+  it('leads to the same page under the present name', async () => {
+    await expect(visit('/lovelace/open')).rejects.toThrow('redirect /ada/open');
+    await expect(visit('/Lovelace/open/edit/src/a%20b.ts?x=1&y=%2F')).rejects.toThrow(
+      'redirect /ada/open/edit/src/a%20b.ts?x=1&y=%2F'
+    );
+  });
+
+  it('says nothing about whether the repository exists', async () => {
+    await expect(visit('/lovelace/private')).rejects.toThrow('redirect /ada/private');
+    await expect(visit('/lovelace/missing')).rejects.toThrow('redirect /ada/missing');
+  });
+
+  it('is a plain 404 for other names, and without a path', async () => {
+    await expect(visit('/ada/missing')).rejects.toThrow('404');
+    await expect(visit('/nobody/open')).rejects.toThrow('404');
+    requestPath = null;
+    await expect(orNotFound(openRepo('lovelace', 'open'))).rejects.toThrow('404');
+  });
+
+  it('never leaves the site', () => {
+    expect(withUsername('//evil.example/x', 'ada')).toBe('/ada/evil.example/x');
+    expect(withUsername('/old', 'ada')).toBe('/ada');
+    expect(withUsername('/old?next=//x', '/evil.example')).toBe('/%2Fevil.example?next=//x');
+  });
+});
+
 describe('repository reads', () => {
   it('returns the project with its owner and accepted members', async () => {
     db.project_members.push(
@@ -157,32 +210,58 @@ describe('reads for the signed-in user', () => {
     expect(await getMyProfile()).toMatchObject({ name: 'ada', email: `${OWNER}@example.com` });
   });
 
-  it('lists owned projects, then shared ones once', async () => {
-    const shared = { id: 's', name: 's', created_by: OTHER, description: 'd' };
-    const row = { user_id: OWNER, invitationStatus: 'accepted' };
+  it('lists owned and shared projects once, with the owner and my role', async () => {
+    const dates = { created_at: '2026-01-01T00:00:00+00:00' };
+    db.projects = [
+      { ...dates, id: 'mine', name: 'mine', created_by: OWNER, description: null, closed: null },
+      { ...dates, id: 'fresh', name: 'fresh', created_by: OWNER, updated_at: '2026-01-02T00:00:00+00:00' },
+    ];
+    const shared = {
+      ...dates, id: 's', name: 's', created_by: OTHER, is_public: true, closed: true,
+      head: { committed_at: '2026-01-03T00:00:00+00:00' },
+    };
+    const row = { user_id: OWNER, invitationStatus: 'accepted', role: 'write' };
     db.project_members.push(
-      { ...row, project: db.projects[0] },
+      { ...row, role: 'admin', project: db.projects[0] },
       { ...row, project: shared },
       { ...row, project: null },
       { ...row, project: { ...shared, id: 'pending' }, invitationStatus: 'invited' }
     );
     signIn(OWNER);
-    expect((await getMyProjects()).map((p) => p.id)).toEqual(['open', 'closed', 's']);
+    const projects = await getMyProjects();
+    expect(projects.map((p) => [p.id, p.owner.name, p.role])).toEqual([
+      ['s', 'bob', 'write'],
+      ['fresh', 'ada', 'owner'],
+      ['mine', 'ada', 'owner'],
+    ]);
+    expect(projects[0]).toMatchObject({ is_public: true, closed: true, active_at: shared.head.committed_at });
+    expect(projects[2]).toMatchObject({ is_public: false, closed: false, description: '' });
   });
 });
 
-describe('getPublicProfile', () => {
+describe('public profiles', () => {
   it('tells your own profile from others', async () => {
     signIn(OWNER);
-    expect((await getPublicProfile(OWNER))?.isOwnProfile).toBe(true);
-    expect((await getPublicProfile(OTHER))?.isOwnProfile).toBe(false);
+    expect(await getPublicProfile('ada')).toMatchObject({ status: 'found', isOwnProfile: true });
+    expect(await getPublicProfile('BOB')).toMatchObject({ status: 'found', isOwnProfile: false });
   });
 
-  it('has none for unknown users, malformed ids and accounts without a username', async () => {
+  it('knows old names', async () => {
+    expect(await getPublicProfile('lovelace')).toEqual({ status: 'renamed', username: 'ada' });
+    expect(await getPublicProfile('nobody')).toEqual({ status: 'missing' });
+  });
+
+  it('finds the username for an id, if there is one', async () => {
     db.users.push({ id: uuid(3), name: null });
-    expect(await getPublicProfile(uuid(3))).toBeNull();
-    expect(await getPublicProfile(uuid(4))).toBeNull();
-    expect(await getPublicProfile('x')).toBeNull();
+    expect(await getUsername(OTHER)).toBe('bob');
+    expect(await getUsername(uuid(3))).toBeNull();
+    expect(await getUsername(uuid(4))).toBeNull();
+    expect(await getUsername('x')).toBeNull();
+  });
+
+  it("lists that user's projects only", async () => {
+    db.projects.push({ id: 'b', name: 'b', created_by: OTHER });
+    expect((await getProjectsOf({ id: OTHER, name: 'bob' })).map((p) => p.id)).toEqual(['b']);
   });
 });
 
@@ -190,7 +269,8 @@ it('never asks for columns the database refuses', async () => {
   signIn(OWNER);
   const repo = await openRepo('ada', 'open');
   await Promise.all([
-    getProject(repo), getCommits(repo), getCommit(repo, C2), getMyProfile(), getMyProjects(), getPublicProfile(OTHER),
+    getProject(repo), getCommits(repo), getCommit(repo, C2), getMyProfile(), getMyProjects(), getPublicProfile('bob'),
+    getUsername(OTHER), getProjectsOf({ id: OTHER, name: 'bob' }),
   ]);
   expect(selects.length).toBeGreaterThan(10);
   for (const { columns } of selects) expect(columns).not.toMatch(/\*|email/);

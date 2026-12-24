@@ -1,257 +1,221 @@
 'use client';
 
+import { zodResolver } from '@hookform/resolvers/zod';
+import { Eye, Loader2, Plus, Trash2 } from 'lucide-react';
+import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import { useState } from 'react';
+import { useFieldArray, useForm } from 'react-hook-form';
+import type { z } from 'zod';
 import { ProfilePhotoUploader } from '@/components/ProfilePhotoUploader';
 import { Button } from '@/components/ui/button';
-import {
-  Form,
-  FormControl,
-  FormDescription,
-  FormField,
-  FormItem,
-  FormLabel,
-  FormMessage,
-} from '@/components/ui/form';
 import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
-import { toast } from '@/components/ui/use-toast';
+import { useToast } from '@/components/ui/use-toast';
 import { cn } from '@/lib/utils';
-import { zodResolver } from '@hookform/resolvers/zod';
-import { Trash, Loader2 } from 'lucide-react';
-import { useFieldArray, useForm } from 'react-hook-form';
-import { z } from 'zod';
-import { primaryBtnStyles } from '../commonStyles';
-import { users, type IUser } from '@/utils/users';
-import Link from 'next/link';
-import { Eye } from 'lucide-react';
+import { useUserStore } from '@/stores/userStore';
+import type { IUser } from '@/types/user';
+import { errorMessage } from '@/utils/api';
+import { saveProfile } from '@/utils/users';
+import { RenameDialog } from './RenameDialog';
+import { MAX_BIO_LENGTH, MAX_LINKS, profileDetailsSchema } from './validation';
 
-const profileFormSchema = z.object({
-  name: z
-    .string({
-      required_error: 'Name must be provided.',
-    })
-    .max(30, {
-      message: 'Username must not be longer than 30 characters.',
-    }),
-  email: z
-    .string({
-      required_error: 'Email address must be provided.',
-    })
-    .email(),
-  description: z.string().max(160).optional(),
-  links: z
-    .array(
-      z.object({
-        label: z.string(),
-        url: z.string().url({ message: 'Please enter a valid URL.' }),
-      })
-    )
-    .optional(),
-});
+type Details = z.input<typeof profileDetailsSchema>;
 
-type ProfileFormValues = z.infer<typeof profileFormSchema>;
-
-interface ProfileFormProps {
-  initialData: IUser;
+/** Stored values as they are, so that the user can repair an old link that isn't valid. */
+function toDetails(profile: { description: string | null; links: IUser['links'] | null }): Details {
+  return {
+    description: profile.description ?? '',
+    links: (Array.isArray(profile.links) ? profile.links : []).map((link) => ({
+      label: String(link?.label ?? ''),
+      url: String(link?.url ?? ''),
+    })),
+  };
 }
 
-export function ProfileForm({ initialData }: ProfileFormProps) {
-  const [isSaving, setIsSaving] = useState(false);
-  const [userData, setUserData] = useState<IUser>(initialData);
+function FieldError({ id, message }: { id: string; message?: string }) {
+  if (!message) return null;
+  return (
+    <p id={id} role="alert" className="text-sm text-red-600 dark:text-red-400">
+      {message}
+    </p>
+  );
+}
 
-  const form = useForm<ProfileFormValues>({
-    resolver: zodResolver(profileFormSchema),
-    defaultValues: {
-      email: initialData.email,
-      name: initialData.name,
-      description: initialData.description || '',
-      links: initialData.links?.map(({ label, url }) => ({ label, url })) || [],
-    },
-  });
+export function ProfileForm({ profile }: { profile: IUser }) {
+  const [name, setName] = useState(profile.name);
+  const [avatar, setAvatar] = useState<string | null>(profile.avatar);
+  const router = useRouter();
+  const { toast } = useToast();
+  const updateUser = useUserStore((state) => state.updateUser);
 
-  const { fields, append, remove } = useFieldArray({
-    name: 'links',
-    control: form.control,
-  });
+  const {
+    register,
+    control,
+    handleSubmit,
+    reset,
+    setError,
+    watch,
+    formState: { errors, isDirty, isSubmitting },
+  } = useForm<Details>({ resolver: zodResolver(profileDetailsSchema), defaultValues: toDetails(profile) });
+  const links = useFieldArray({ name: 'links', control });
+  const bioLength = watch('description').trim().length;
 
-  async function onSubmit(data: ProfileFormValues) {
-    if (!userData) return;
-
+  const save = handleSubmit(async (details) => {
     try {
-      setIsSaving(true);
-      await users.updateProfile(userData.id, {
-        name: data.name,
-        description: data.description,
-        links: data.links?.map(({ label, url }) => ({
-          label,
-          url,
-          id: crypto.randomUUID(),
-        })),
-      });
-
-      toast({
-        title: 'Profile updated',
-        description: 'Your profile has been successfully updated.',
-      });
+      const saved = await saveProfile(details);
+      reset(toDetails(saved));
+      updateUser({ description: saved.description ?? '', links: saved.links ?? [] });
+      toast({ title: 'Profile saved', duration: 4000 });
+      router.refresh();
     } catch (error) {
-      console.error('Error updating profile:', error);
-      toast({
-        variant: 'destructive',
-        title: 'Error',
-        description: 'Failed to update profile. Please try again.',
-      });
-    } finally {
-      setIsSaving(false);
+      setError('root', { message: errorMessage(error) });
     }
-  }
+  });
 
   return (
-    <div className="w-[24rem] md:w-[36rem] mx-auto px-6 pb-4">
-      <div className="flex justify-between items-center py-6">
-        <h1 className="text-2xl">Profile</h1>
-        {userData && (
-          <Button variant="outline" asChild>
-            <Link
-              href={`/profile/${userData.id}`}
-              className="flex items-center gap-2"
-            >
-              <Eye className="h-4 w-4" />
-              View public profile
-            </Link>
-          </Button>
-        )}
+    <main className="mx-auto w-full max-w-2xl px-4 py-8 sm:px-6">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h1 className="text-2xl font-semibold">Edit profile</h1>
+        <Button variant="outline" size="sm" asChild>
+          <Link href={`/u/${encodeURIComponent(name)}`}>
+            <Eye className="mr-2 h-4 w-4" aria-hidden />
+            View public profile
+          </Link>
+        </Button>
       </div>
-      <ProfilePhotoUploader
-        currentPhotoUrl={userData?.avatar}
-        userProvider={userData?.provider}
-        onPhotoUploaded={async (url: string) => {
-          if (!userData) return;
-          await users.updateProfile(userData.id, { avatar: url });
-          setUserData({ ...userData, avatar: url });
-        }}
-      />
-      <Form {...form}>
-        <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-4">
-          <FormField
-            control={form.control}
-            name="email"
-            render={({ field }) => (
-              <FormItem>
-                <FormLabel>Email</FormLabel>
-                <FormControl>
-                  <Input {...field} readOnly />
-                </FormControl>
-                <FormMessage />
-              </FormItem>
-            )}
-          />
 
-          <FormField
-            control={form.control}
-            name="name"
-            render={({ field }) => (
-              <FormItem>
-                <FormLabel>Name</FormLabel>
-                <FormControl>
-                  <Input placeholder="John Doe" {...field} />
-                </FormControl>
-                <FormMessage />
-              </FormItem>
-            )}
-          />
+      <section aria-labelledby="picture-title" className="mt-8">
+        <h2 id="picture-title" className="mb-3 text-sm font-medium">
+          Profile picture
+        </h2>
+        <ProfilePhotoUploader
+          userId={profile.id}
+          name={name}
+          avatar={avatar}
+          onChange={(url) => {
+            setAvatar(url);
+            updateUser({ avatar: url ?? '' });
+            router.refresh();
+          }}
+        />
+      </section>
 
-          <FormField
-            control={form.control}
-            name="description"
-            render={({ field }) => (
-              <FormItem>
-                <FormLabel>Bio</FormLabel>
-                <FormControl>
-                  <Textarea
-                    placeholder="Tell us a little bit about yourself"
-                    className="resize-none"
-                    {...field}
+      <section aria-label="Account" className="mt-8 divide-y rounded-lg border">
+        <div className="flex flex-wrap items-center justify-between gap-3 p-4">
+          <div className="min-w-0">
+            <p className="text-sm text-muted-foreground">Username</p>
+            <p className="break-all font-medium">{name}</p>
+          </div>
+          <RenameDialog
+            current={name}
+            onRenamed={(newName) => {
+              setName(newName);
+              updateUser({ name: newName });
+              toast({ title: 'Username changed', description: `You are now ${newName}.`, duration: 4000 });
+              router.refresh();
+            }}
+          />
+        </div>
+        <div className="p-4">
+          <p className="text-sm text-muted-foreground">Email</p>
+          <p className="break-all font-medium">{profile.email || 'None'}</p>
+          <p className="mt-1 text-xs text-muted-foreground">
+            You sign in with this address. It is not shown on your public profile.
+          </p>
+        </div>
+      </section>
+
+      <form onSubmit={save} noValidate className="mt-8 space-y-8">
+        <div className="space-y-2">
+          <Label htmlFor="bio">Bio</Label>
+          <Textarea
+            id="bio"
+            rows={3}
+            className="resize-none"
+            placeholder="A few words about yourself"
+            aria-invalid={!!errors.description}
+            aria-describedby="bio-length bio-error"
+            {...register('description')}
+          />
+          <p
+            id="bio-length"
+            className={cn(
+              'text-xs tabular-nums text-muted-foreground',
+              bioLength > MAX_BIO_LENGTH && 'text-red-600 dark:text-red-400'
+            )}
+          >
+            {bioLength} of {MAX_BIO_LENGTH} characters
+          </p>
+          <FieldError id="bio-error" message={errors.description?.message} />
+        </div>
+
+        <fieldset className="space-y-3">
+          <legend className="text-sm font-medium">Links</legend>
+          <p className="text-xs text-muted-foreground">
+            Your website, blog or social profiles. Up to {MAX_LINKS}.
+          </p>
+          {links.fields.map((field, index) => {
+            const error = errors.links?.[index];
+            return (
+              <div key={field.id} role="group" aria-label={`Link ${index + 1}`} className="space-y-1.5">
+                <div className="grid grid-cols-[1fr_auto] gap-2 sm:grid-cols-[10rem_1fr_auto]">
+                  <Input
+                    placeholder="Label"
+                    aria-label="Label"
+                    aria-invalid={!!error?.label}
+                    aria-describedby={`link-${index}-label-error`}
+                    {...register(`links.${index}.label`)}
                   />
-                </FormControl>
-                <FormMessage />
-              </FormItem>
-            )}
-          />
-          <div>
-            {fields.map((field, index) => (
-              <FormField
-                control={form.control}
-                key={field.id}
-                name={`links.${index}`}
-                render={({ field }) => (
-                  <FormItem>
-                    <FormLabel className={cn(index !== 0 && 'sr-only')}>
-                      URLs
-                    </FormLabel>
-                    <FormDescription className={cn(index !== 0 && 'sr-only')}>
-                      Add links to your website, blog, or social media profiles.
-                    </FormDescription>
-                    <div className="flex gap-1">
-                      <FormControl className="w-[100px]">
-                        <Input
-                          placeholder="Platform"
-                          value={field.value.label}
-                          onChange={(e) =>
-                            field.onChange({
-                              ...field.value,
-                              label: e.target.value,
-                            })
-                          }
-                        />
-                      </FormControl>
-                      <FormControl>
-                        <Input
-                          placeholder="https://example.com/username"
-                          value={field.value.url}
-                          onChange={(e) =>
-                            field.onChange({
-                              ...field.value,
-                              url: e.target.value,
-                            })
-                          }
-                        />
-                      </FormControl>
-                      {fields.length > 1 && (
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          className="p-2 text-red-500 hover:bg-red-100 hover:text-red-600 dark:text-red-800 dark:hover:bg-red-900 dark:hover:text-red-300"
-                          onClick={() => remove(index)}
-                        >
-                          <Trash className="w-4 h-4" />
-                        </Button>
-                      )}
-                    </div>
-                    <FormMessage />
-                  </FormItem>
-                )}
-              />
-            ))}
+                  <Input
+                    placeholder="https://example.com"
+                    aria-label="Web address"
+                    inputMode="url"
+                    autoCapitalize="none"
+                    spellCheck={false}
+                    aria-invalid={!!error?.url}
+                    aria-describedby={`link-${index}-url-error`}
+                    className="order-last col-span-2 sm:order-none sm:col-span-1"
+                    {...register(`links.${index}.url`)}
+                  />
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon"
+                    aria-label={`Remove link ${index + 1}`}
+                    onClick={() => links.remove(index)}
+                  >
+                    <Trash2 className="h-4 w-4" aria-hidden />
+                  </Button>
+                </div>
+                <FieldError id={`link-${index}-label-error`} message={error?.label?.message} />
+                <FieldError id={`link-${index}-url-error`} message={error?.url?.message} />
+              </div>
+            );
+          })}
+          <FieldError id="links-error" message={errors.links?.message ?? errors.links?.root?.message} />
+          {links.fields.length < MAX_LINKS && (
             <Button
               type="button"
               variant="outline"
               size="sm"
-              className="mt-2"
-              onClick={() => append({ label: '', url: '' })}
+              onClick={() => links.append({ label: '', url: '' })}
             >
-              Add URL
+              <Plus className="mr-2 h-4 w-4" aria-hidden />
+              Add link
             </Button>
-          </div>
-          <Button
-            type="submit"
-            className={cn(primaryBtnStyles)}
-            disabled={isSaving}
-          >
-            {isSaving && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
-            {isSaving ? 'Saving...' : 'Update profile'}
+          )}
+        </fieldset>
+
+        <div className="space-y-3 border-t pt-6">
+          <FieldError id="form-error" message={errors.root?.message} />
+          <Button type="submit" disabled={!isDirty || isSubmitting}>
+            {isSubmitting && <Loader2 className="mr-2 h-4 w-4 animate-spin" aria-hidden />}
+            Save changes
           </Button>
-        </form>
-      </Form>
-    </div>
+        </div>
+      </form>
+    </main>
   );
 }
