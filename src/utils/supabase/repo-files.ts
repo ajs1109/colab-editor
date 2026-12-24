@@ -2,11 +2,13 @@
 //
 // Every commit stores a file_tree row only for the paths it touched. The state of
 // a project at a commit is the newest row for each path at or before that commit;
-// rows with is_deleted = true are tombstones. See supabase/migrations/0001_versioned_files.sql.
+// rows with is_deleted = true are tombstones. Contents live in blobs, keyed by hash.
+// All writes and tree reads go through the functions in supabase/migrations/0004_rpcs.sql.
 //
 // Deliberately NOT a "use server" module: these functions must not be callable as
 // server actions from the browser. Call them from route handlers and server components.
 
+import { createHash } from 'node:crypto';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { File as RepoFile } from '@/types/project';
 
@@ -26,12 +28,34 @@ export type RepoChange =
   | { action: 'rename'; path: string; newPath: string };
 
 export class RepoError extends Error {
-  constructor(message: string, public status: number) {
-    super(message);
+  constructor(message: string, public status: number, options?: ErrorOptions) {
+    super(message, options);
   }
 }
 
+// Errors our database functions raise on purpose have code PTxyz, where xyz is the HTTP
+// status, and a message meant for the user. Anything else may contain database details, so
+// it is only kept as the cause.
+function databaseError(error: { code?: string; message: string }): RepoError {
+  const status = /^PT(\d{3})$/.exec(error.code ?? '')?.[1];
+  return status
+    ? new RepoError(error.message, Number(status))
+    : new RepoError('Internal server error', 500, { cause: error });
+}
+
 const PAGE_SIZE = 1000;
+
+// Mirrors of the limits in create_commit, for errors before anything is sent.
+export const MAX_FILE_BYTES = 1_048_576;
+export const MAX_COMMIT_BYTES = 4_194_304;
+export const MAX_COMMIT_ROWS = 500;
+export const MAX_MESSAGE_BYTES = 65_536;
+const MAX_PATH_BYTES = 1024;
+const MAX_SEGMENT_BYTES = 255;
+
+const byteLength = (text: string) => Buffer.byteLength(text, 'utf8');
+const sha256 = (text: string) => createHash('sha256').update(text, 'utf8').digest('hex');
+const EMPTY_SHA = sha256('');
 
 export function normalizePath(path: string): string {
   return path
@@ -41,8 +65,24 @@ export function normalizePath(path: string): string {
     .join('/');
 }
 
-function isValidPath(path: string): boolean {
-  return path.length > 0 && !path.split('/').some((part) => part === '..');
+// Normalises a path and rejects what create_commit would reject.
+function checkedPath(input: string): string {
+  const path = normalizePath(input);
+  if (
+    !path ||
+    /[\u0000-\u001f\u007f-\u009f\\]/.test(path) ||
+    !isStorable(path) ||
+    byteLength(path) > MAX_PATH_BYTES ||
+    path.split('/').some((part) => part === '..' || byteLength(part) > MAX_SEGMENT_BYTES)
+  ) {
+    throw new RepoError(`Invalid path "${input.slice(0, 200)}"`, 422);
+  }
+  return path;
+}
+
+// Postgres can store neither U+0000 nor half of a surrogate pair.
+function isStorable(text: string): boolean {
+  return !/[\0\p{Surrogate}]/u.test(text);
 }
 
 function baseName(path: string) {
@@ -51,10 +91,6 @@ function baseName(path: string) {
 
 function parentPath(path: string) {
   return path.split('/').slice(0, -1).join('/');
-}
-
-function extensionOf(name: string) {
-  return name.includes('.') ? name.split('.').pop() || null : null;
 }
 
 // Count changed lines as a multiset difference. Cheaper than a full diff and
@@ -81,19 +117,21 @@ export async function getRepoAccess(
   username: string,
   repo: string
 ): Promise<RepoAccess> {
-  const { data: owner } = await supabase
+  const { data: owner, error: ownerError } = await supabase
     .from('users')
     .select('id')
-    .eq('name', username)
+    .eq('name', username.toLowerCase())
     .maybeSingle();
+  if (ownerError) throw databaseError(ownerError);
   if (!owner) throw new RepoError('User not found', 404);
 
-  const { data: project } = await supabase
+  const { data: project, error: projectError } = await supabase
     .from('projects')
     .select('id, created_by, is_public')
     .eq('created_by', owner.id)
     .eq('name', repo)
     .maybeSingle();
+  if (projectError) throw databaseError(projectError);
   if (!project) throw new RepoError('Repository not found', 404);
 
   const {
@@ -106,13 +144,14 @@ export async function getRepoAccess(
     if (project.created_by === user.id) {
       permissions = { read: true, write: true, admin: true };
     } else {
-      const { data: membership } = await supabase
+      const { data: membership, error: membershipError } = await supabase
         .from('project_members')
         .select('role')
         .eq('project_id', project.id)
         .eq('user_id', user.id)
         .eq('invitationStatus', 'accepted')
         .maybeSingle();
+      if (membershipError) throw databaseError(membershipError);
       if (membership) {
         permissions = {
           read: true,
@@ -126,80 +165,46 @@ export async function getRepoAccess(
   return { projectId: project.id, ownerId: project.created_by, userId: user?.id ?? null, permissions };
 }
 
-async function getCommitTimes(supabase: SupabaseClient, projectId: string) {
+async function getHeadCommitId(supabase: SupabaseClient, projectId: string): Promise<string | null> {
   const { data, error } = await supabase
-    .from('commits')
-    .select('id, committed_at')
-    .eq('project_id', projectId)
-    .order('committed_at', { ascending: true });
-  if (error) throw new RepoError(error.message, 500);
+    .from('projects')
+    .select('head_commit_id')
+    .eq('id', projectId)
+    .maybeSingle();
+  if (error) throw databaseError(error);
+  if (!data) throw new RepoError('Repository not found', 404);
+  return data.head_commit_id;
+}
 
-  const times = new Map<string, number>();
-  for (const commit of data || []) times.set(commit.id, new Date(commit.committed_at).getTime());
-  return { times, latestId: data?.length ? data[data.length - 1].id : null };
+async function listFiles(supabase: SupabaseClient, projectId: string, commitId: string): Promise<RepoFile[]> {
+  const files: RepoFile[] = [];
+  // PostgREST silently cuts a response off at its row limit, so ask for the total and
+  // continue until all rows are here. The fixed commit id keeps the pages consistent.
+  for (;;) {
+    const { data, error, count } = await supabase
+      .rpc('files_at_commit', { p_project_id: projectId, p_commit_id: commitId }, { count: 'exact' })
+      .order('path')
+      .range(files.length, files.length + PAGE_SIZE - 1);
+    if (error) throw databaseError(error);
+    for (const file of data) files.push({ ...file, is_directory: file.type === 'dir' });
+    if (files.length >= (count ?? 0)) break;
+    if (!data.length) throw new RepoError('Internal server error', 500, { cause: 'incomplete file list' });
+  }
+  return files;
 }
 
 /**
- * Returns the files and folders of a project as of `commitId` (default: latest commit).
+ * Returns the files and folders of a project as of `commitId` (default: latest commit),
+ * without their contents. See getFileAtCommit and getBlobContents for those.
  */
 export async function getFilesAtCommit(
   supabase: SupabaseClient,
   projectId: string,
   commitId?: string
 ): Promise<RepoFile[]> {
-  const { times } = await getCommitTimes(supabase, projectId);
-  const cutoff = commitId ? times.get(commitId) : Infinity;
-  if (cutoff === undefined) throw new RepoError('Commit not found', 404);
-
-  type Row = { id: string; path: string; commit_id: string; is_deleted: boolean; created_at: string };
-  const rows: Row[] = [];
-  for (let from = 0; ; from += PAGE_SIZE) {
-    const { data, error } = await supabase
-      .from('file_tree')
-      .select('id, path, commit_id, is_deleted, created_at')
-      .eq('project_id', projectId)
-      .range(from, from + PAGE_SIZE - 1);
-    if (error) throw new RepoError(error.message, 500);
-    rows.push(...((data as Row[]) || []));
-    if (!data || data.length < PAGE_SIZE) break;
-  }
-
-  const latest = new Map<string, { row: Row; time: number }>();
-  for (const row of rows) {
-    const time = times.get(row.commit_id);
-    if (time === undefined || time > cutoff) continue;
-    const path = normalizePath(row.path);
-    const current = latest.get(path);
-    if (
-      !current ||
-      time > current.time ||
-      (time === current.time && row.created_at > current.row.created_at)
-    ) {
-      latest.set(path, { row, time });
-    }
-  }
-
-  const liveIds = Array.from(latest.values())
-    .filter(({ row }) => !row.is_deleted)
-    .map(({ row }) => row.id);
-
-  const files: RepoFile[] = [];
-  for (let i = 0; i < liveIds.length; i += 100) {
-    const { data, error } = await supabase
-      .from('file_tree')
-      .select('id, path, name, type, content, size, extension')
-      .in('id', liveIds.slice(i, i + 100));
-    if (error) throw new RepoError(error.message, 500);
-    for (const file of data || []) {
-      files.push({
-        ...file,
-        path: normalizePath(file.path),
-        content: file.content ?? undefined,
-        is_directory: file.type === 'dir',
-      });
-    }
-  }
-
+  const commit = commitId ?? (await getHeadCommitId(supabase, projectId));
+  if (!commit) return [];
+  const files = await listFiles(supabase, projectId, commit);
   return files.sort((a, b) =>
     a.type === b.type ? a.path.localeCompare(b.path) : a.type === 'dir' ? -1 : 1
   );
@@ -210,9 +215,7 @@ export async function getFileAtLatestCommit(
   projectId: string,
   path: string
 ): Promise<RepoFile | null> {
-  const target = normalizePath(path);
-  const files = await getFilesAtCommit(supabase, projectId);
-  return files.find((file) => file.path === target && file.type === 'file') ?? null;
+  return getFileAtCommit(supabase, projectId, path);
 }
 
 /** Returns one file with its content as of `commitId` (default: latest commit), or null. */
@@ -227,10 +230,7 @@ export async function getFileAtCommit(
     p_path: normalizePath(path),
     p_commit_id: commitId ?? null,
   });
-  if (error) {
-    const status = /^PT(\d{3})$/.exec(error.code ?? '')?.[1];
-    throw new RepoError(error.message, status ? Number(status) : 500);
-  }
+  if (error) throw databaseError(error);
   const file = data?.[0];
   if (!file || file.type !== 'file') return null;
   return { ...file, content: file.content ?? '', is_directory: false };
@@ -251,239 +251,215 @@ export async function getBlobContents(
       .select('sha256, content')
       .eq('project_id', projectId)
       .in('sha256', wanted.slice(i, i + 50));
-    if (error) throw new RepoError(error.message, 500);
+    if (error) throw databaseError(error);
     for (const blob of data || []) contents.set(blob.sha256, blob.content);
   }
   return contents;
 }
 
-type TreeRow = {
-  project_id: string;
-  commit_id: string;
-  path: string;
-  name: string;
+// A file or folder while a commit is being put together. `content` is set only for new
+// text; otherwise the file still has the blob it had in the parent commit.
+type Entry = {
   type: 'file' | 'dir';
-  content: string | null;
-  size: number;
-  extension: string | null;
-  mime_type: string | null;
-  is_deleted: boolean;
+  content?: string;
+  blobSha: string | null;
+  /** Where the entry was in the parent commit; null if it is new. */
+  origin: string | null;
 };
 
-type ChangeRow = {
+type Change = {
   path: string;
   change_type: 'added' | 'modified' | 'deleted' | 'renamed';
   old_path: string | null;
   new_path: string | null;
-  old_content: string | null;
-  new_content: string | null;
-  additions: number;
-  deletions: number;
+  oldSha: string | null;
+  entry: Entry | null;
 };
 
+// Old files can lack a blob, which reads as empty.
+const shaOf = (entry: Entry) =>
+  entry.content !== undefined ? sha256(entry.content) : entry.blobSha ?? EMPTY_SHA;
+
+function checkInput(message: string, changes: RepoChange[]) {
+  if (!changes.length) throw new RepoError('No changes to commit', 400);
+  if (changes.length > MAX_COMMIT_ROWS) throw tooManyRows();
+  if (!isStorable(message)) throw new RepoError('The commit message contains an unsupported character', 422);
+  if (byteLength(message) > MAX_MESSAGE_BYTES) throw new RepoError('The commit message is larger than 64 KB', 413);
+  for (const change of changes) {
+    const content = 'content' in change ? change.content : undefined;
+    if (content === undefined) continue;
+    if (!isStorable(content)) {
+      throw new RepoError(`"${change.path}" contains an unsupported character; only text files can be saved`, 422);
+    }
+    if (byteLength(content) > MAX_FILE_BYTES) throw new RepoError(`"${change.path}" is larger than 1 MB`, 413);
+  }
+}
+
+function tooManyRows() {
+  return new RepoError(`A commit can change at most ${MAX_COMMIT_ROWS} files and folders`, 413);
+}
+
+/** Applies `changes` in order to `state`, a map of path to entry. */
+function applyChanges(state: Map<string, Entry>, changes: RepoChange[]) {
+  const newEntry = (type: 'file' | 'dir', content?: string): Entry => ({
+    type,
+    content,
+    blobSha: null,
+    origin: null,
+  });
+  const ensureParents = (path: string) => {
+    for (let dir = parentPath(path); dir; dir = parentPath(dir)) {
+      const parent = state.get(dir);
+      if (parent?.type === 'file') throw new RepoError(`"${dir}" is a file, not a folder`, 409);
+      if (parent) break;
+      state.set(dir, newEntry('dir'));
+    }
+  };
+  // The path itself and everything below it.
+  const subtree = (path: string) =>
+    Array.from(state).filter(([p]) => p === path || p.startsWith(`${path}/`));
+
+  for (const change of changes) {
+    const path = checkedPath(change.path);
+    const entry = state.get(path);
+
+    switch (change.action) {
+      case 'create':
+        if (entry) throw new RepoError(`"${path}" already exists`, 409);
+        ensureParents(path);
+        state.set(path, change.type === 'file' ? newEntry('file', change.content ?? '') : newEntry('dir'));
+        break;
+      case 'update':
+        if (entry?.type !== 'file') throw new RepoError(`File "${path}" not found`, 404);
+        state.set(path, { ...entry, content: change.content });
+        break;
+      case 'delete':
+        if (!entry) throw new RepoError(`"${path}" not found`, 404);
+        for (const [target] of subtree(path)) state.delete(target);
+        break;
+      case 'rename': {
+        const newPath = checkedPath(change.newPath);
+        if (!entry) throw new RepoError(`"${path}" not found`, 404);
+        if (newPath === path) break;
+        if (state.has(newPath)) throw new RepoError(`"${newPath}" already exists`, 409);
+        if (newPath.startsWith(`${path}/`)) throw new RepoError('Cannot move a folder into itself', 400);
+        ensureParents(newPath);
+        for (const [target, moved] of subtree(path)) {
+          state.delete(target);
+          // The new path can be too long even if both parts were fine.
+          state.set(checkedPath(newPath + target.slice(path.length)), moved);
+        }
+        break;
+      }
+    }
+  }
+}
+
+/** Compares two states and returns what has to be stored to get from one to the other. */
+function diffStates(before: Map<string, Entry>, after: Map<string, Entry>) {
+  const tree: Record<string, unknown>[] = [];
+  const changes: Change[] = [];
+  const renamedFrom = new Set<string>();
+
+  after.forEach((entry, path) => {
+    const old = before.get(path);
+    if (old?.type === entry.type && (entry.type === 'dir' || shaOf(old) === shaOf(entry))) return;
+
+    const row = { path, name: baseName(path), type: entry.type };
+    if (entry.type === 'dir') {
+      tree.push(row);
+      return;
+    }
+    const keepsBlob = entry.content === undefined && entry.blobSha !== null;
+    tree.push({
+      ...row,
+      mime_type: 'text/plain',
+      ...(keepsBlob ? { blob_sha: entry.blobSha } : { content: entry.content ?? '' }),
+    });
+
+    if (old?.type === 'file') {
+      changes.push({ path, change_type: 'modified', old_path: path, new_path: path, oldSha: old.blobSha, entry });
+    } else if (entry.origin) {
+      renamedFrom.add(entry.origin);
+      const oldSha = before.get(entry.origin)?.blobSha ?? null;
+      changes.push({ path, change_type: 'renamed', old_path: entry.origin, new_path: path, oldSha, entry });
+    } else {
+      changes.push({ path, change_type: 'added', old_path: null, new_path: path, oldSha: null, entry });
+    }
+  });
+
+  before.forEach((old, path) => {
+    const now = after.get(path);
+    if (!now) tree.push({ path, name: baseName(path), type: old.type, is_deleted: true });
+    if (old.type === 'file' && now?.type !== 'file' && !renamedFrom.has(path)) {
+      changes.push({ path, change_type: 'deleted', old_path: path, new_path: null, oldSha: old.blobSha, entry: null });
+    }
+  });
+
+  return { tree, changes };
+}
+
+/** Adds the line counts, loading only the contents that are needed for them. */
+async function countChanges(supabase: SupabaseClient, projectId: string, changes: Change[]) {
+  const isPureMove = ({ oldSha, entry }: Change) => !!entry && shaOf(entry) === (oldSha ?? EMPTY_SHA);
+  const needed = changes.filter((change) => !isPureMove(change));
+  const contents = await getBlobContents(
+    supabase,
+    projectId,
+    needed.flatMap(({ oldSha, entry }) => [oldSha, entry?.content === undefined ? entry?.blobSha : null])
+  );
+  const textOf = (sha: string | null | undefined) => (sha && contents.get(sha)) || '';
+
+  return changes.map((change) => {
+    const { oldSha, entry, ...row } = change;
+    if (isPureMove(change)) return { ...row, additions: 0, deletions: 0 };
+    return { ...row, ...countLineChanges(textOf(oldSha), entry?.content ?? textOf(entry?.blobSha)) };
+  });
+}
+
 /**
- * Applies `changes` on top of the latest commit and records them as a new commit.
- * Returns the new commit id.
+ * Applies `changes` on top of `baseCommitId` (default: the latest commit) and records them
+ * as a new commit by the signed-in user. Returns the new commit id. Fails with status 409
+ * if the base is no longer the latest commit, also when that happens while this runs.
  */
 export async function createCommit(
   supabase: SupabaseClient,
   {
     projectId,
-    committerId,
     message,
     changes,
-  }: { projectId: string; committerId: string; message: string; changes: RepoChange[] }
+    baseCommitId,
+  }: { projectId: string; message: string; changes: RepoChange[]; baseCommitId?: string }
 ): Promise<string> {
-  if (!changes.length) throw new RepoError('No changes to commit', 400);
+  checkInput(message, changes);
 
-  const { latestId } = await getCommitTimes(supabase, projectId);
-  const current = new Map((await getFilesAtCommit(supabase, projectId)).map((f) => [f.path, f]));
+  // One fixed parent for both the file list and the new commit.
+  const parentId = baseCommitId ?? (await getHeadCommitId(supabase, projectId));
+  const files = parentId ? await listFiles(supabase, projectId, parentId) : [];
+  const before = new Map<string, Entry>(
+    files.map((f) => [f.path, { type: f.type, blobSha: f.blob_sha ?? null, origin: f.path }])
+  );
+  const after = new Map(before);
+  applyChanges(after, changes);
 
-  const treeRows = new Map<string, Omit<TreeRow, 'project_id' | 'commit_id'>>();
-  const changeRows: ChangeRow[] = [];
+  const { tree, changes: changed } = diffStates(before, after);
+  if (!tree.length) throw new RepoError('No changes to commit', 400);
+  if (tree.length > MAX_COMMIT_ROWS) throw tooManyRows();
+  const newBytes = tree.reduce((sum, row) => sum + byteLength((row.content as string) ?? ''), 0);
+  if (newBytes > MAX_COMMIT_BYTES) throw new RepoError('A commit can contain at most 4 MB of new content', 413);
 
-  const exists = (path: string) => {
-    const pending = treeRows.get(path);
-    return pending ? !pending.is_deleted : current.has(path);
-  };
-  const descendants = (path: string) =>
-    Array.from(current.values()).filter((f) => f.path.startsWith(`${path}/`) && exists(f.path));
-
-  const put = (path: string, type: 'file' | 'dir', content: string | null) => {
-    const name = baseName(path);
-    treeRows.set(path, {
-      path,
-      name,
-      type,
-      content: type === 'file' ? content ?? '' : null,
-      size: type === 'file' ? (content ?? '').length : 0,
-      extension: type === 'file' ? extensionOf(name) : null,
-      mime_type: type === 'file' ? 'text/plain' : null,
-      is_deleted: false,
-    });
-  };
-  const remove = (path: string, type: 'file' | 'dir') => {
-    treeRows.set(path, {
-      path,
-      name: baseName(path),
-      type,
-      content: null,
-      size: 0,
-      extension: null,
-      mime_type: null,
-      is_deleted: true,
-    });
-  };
-  const ensureParents = (path: string) => {
-    for (let dir = parentPath(path); dir; dir = parentPath(dir)) {
-      if (exists(dir)) break;
-      put(dir, 'dir', null);
+  const { data, error } = await supabase.rpc('create_commit', {
+    p_project_id: projectId,
+    p_message: message.trim() || 'Update files',
+    p_parent_commit_id: parentId,
+    p_tree: tree,
+    p_changes: await countChanges(supabase, projectId, changed),
+  });
+  if (error) {
+    if (error.code === 'PT409') {
+      throw new RepoError('The repository has changed since you loaded it. Reload and try again.', 409);
     }
-  };
-  const contentOf = (path: string) => {
-    const pending = treeRows.get(path);
-    return (pending ? pending.content : current.get(path)?.content) ?? '';
-  };
-  const typeOf = (path: string): 'file' | 'dir' =>
-    treeRows.get(path)?.type ?? current.get(path)?.type ?? 'file';
-
-  for (const change of changes) {
-    const path = normalizePath(change.path);
-    if (!isValidPath(path)) throw new RepoError(`Invalid path "${change.path}"`, 400);
-
-    switch (change.action) {
-      case 'create': {
-        if (exists(path)) throw new RepoError(`"${path}" already exists`, 409);
-        ensureParents(path);
-        const content = change.type === 'file' ? change.content ?? '' : null;
-        put(path, change.type, content);
-        if (change.type === 'file') {
-          changeRows.push({
-            path,
-            change_type: 'added',
-            old_path: null,
-            new_path: path,
-            old_content: null,
-            new_content: content,
-            ...countLineChanges('', content ?? ''),
-          });
-        }
-        break;
-      }
-      case 'update': {
-        if (!exists(path) || typeOf(path) !== 'file') throw new RepoError(`File "${path}" not found`, 404);
-        const oldContent = contentOf(path);
-        if (oldContent === change.content) break;
-        put(path, 'file', change.content);
-        changeRows.push({
-          path,
-          change_type: 'modified',
-          old_path: path,
-          new_path: path,
-          old_content: oldContent,
-          new_content: change.content,
-          ...countLineChanges(oldContent, change.content),
-        });
-        break;
-      }
-      case 'delete': {
-        if (!exists(path)) throw new RepoError(`"${path}" not found`, 404);
-        const targets = [
-          { path, type: typeOf(path) },
-          ...descendants(path).map((f) => ({ path: f.path, type: f.type })),
-        ];
-        for (const target of targets) {
-          const oldContent = target.type === 'file' ? contentOf(target.path) : null;
-          remove(target.path, target.type);
-          if (target.type === 'file') {
-            changeRows.push({
-              path: target.path,
-              change_type: 'deleted',
-              old_path: target.path,
-              new_path: null,
-              old_content: oldContent,
-              new_content: null,
-              ...countLineChanges(oldContent ?? '', ''),
-            });
-          }
-        }
-        break;
-      }
-      case 'rename': {
-        const newPath = normalizePath(change.newPath);
-        if (!isValidPath(newPath)) throw new RepoError(`Invalid path "${change.newPath}"`, 400);
-        if (!exists(path)) throw new RepoError(`"${path}" not found`, 404);
-        if (newPath === path) break;
-        if (exists(newPath)) throw new RepoError(`"${newPath}" already exists`, 409);
-        if (newPath.startsWith(`${path}/`)) throw new RepoError('Cannot move a folder into itself', 400);
-
-        ensureParents(newPath);
-        const targets = [
-          { path, type: typeOf(path) },
-          ...descendants(path).map((f) => ({ path: f.path, type: f.type })),
-        ];
-        for (const target of targets) {
-          const movedPath = newPath + target.path.slice(path.length);
-          const content = target.type === 'file' ? contentOf(target.path) : null;
-          remove(target.path, target.type);
-          put(movedPath, target.type, content);
-          if (target.type === 'file') {
-            changeRows.push({
-              path: movedPath,
-              change_type: 'renamed',
-              old_path: target.path,
-              new_path: movedPath,
-              old_content: content,
-              new_content: content,
-              additions: 0,
-              deletions: 0,
-            });
-          }
-        }
-        break;
-      }
-    }
+    throw databaseError(error);
   }
-
-  if (!treeRows.size) throw new RepoError('No changes to commit', 400);
-
-  const { data: commit, error: commitError } = await supabase
-    .from('commits')
-    .insert({
-      project_id: projectId,
-      message: message.trim() || 'Update files',
-      committer_id: committerId,
-      parent_commit_id: latestId,
-      committed_at: new Date().toISOString(),
-    })
-    .select('id')
-    .single();
-  if (commitError || !commit) throw new RepoError(commitError?.message || 'Failed to create commit', 500);
-
-  const { data: inserted, error: treeError } = await supabase
-    .from('file_tree')
-    .insert(
-      Array.from(treeRows.values()).map((row) => ({ ...row, project_id: projectId, commit_id: commit.id }))
-    )
-    .select('id, path');
-
-  if (treeError) {
-    // Best-effort rollback so a half-written commit doesn't show up in history.
-    await supabase.from('commits').delete().eq('id', commit.id);
-    throw new RepoError(treeError.message, 500);
-  }
-
-  if (changeRows.length) {
-    const idByPath = new Map((inserted || []).map((row) => [row.path, row.id]));
-    const { error: changesError } = await supabase.from('file_changes').insert(
-      changeRows.map(({ path, ...row }) => ({
-        ...row,
-        commit_id: commit.id,
-        file_id: idByPath.get(path) ?? null,
-      }))
-    );
-    if (changesError) throw new RepoError(changesError.message, 500);
-  }
-
-  return commit.id;
+  return data;
 }
