@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { File as RepoFile } from '@/types/project';
 import {
-  childrenOf, commitsHref, editHref, findReadme, formatSize, locate, pathFromTreeUrl, pathHref, searchFiles,
+  childrenOf, commitsHref, editHref, findReadme, formatSize, locate, pathFromTreeUrl, pathHref, zipHref,
 } from './paths';
 
 const repo = { owner: 'ada', name: 'my.site' };
@@ -21,6 +21,7 @@ describe('URLs', () => {
     const atCommit = new URL(pathHref(repo, odd, 'c1'), 'http://x');
     expect(atCommit.pathname).toMatch(/^\/ada\/my\.site\/tree\/c1\/a%20b\/100%25\//);
     expect(pathFromTreeUrl(atCommit.pathname)).toBe(odd);
+    expect(zipHref({ owner: 'ada', name: 'a?b' }, 'c1')).toBe('/api/repo/ada/a%3Fb/zip?commit=c1');
     expect(editHref(repo, odd)).toBe('/ada/my.site/edit/a%20b/100%25/c%26d%23e%3F.md');
   });
 
@@ -50,12 +51,6 @@ describe('files', () => {
   it('lists only direct children', () => {
     expect(paths(childrenOf(files, ''))).toEqual(['src', 'README.md']);
     expect(paths(childrenOf(files, 'src'))).toEqual(['src/lib', 'src/index.ts']);
-  });
-
-  it('searches names first, then paths', () => {
-    expect(paths(searchFiles(files, 'LIB'))).toEqual(['src/lib', 'src/lib/index.css']);
-    expect(paths(searchFiles(files, 'src/index'))).toEqual(['src/index.ts']);
-    expect(searchFiles(files, 'nope')).toEqual([]);
   });
 
   it('finds the README in any case, only at the top', () => {

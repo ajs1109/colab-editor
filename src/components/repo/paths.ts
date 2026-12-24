@@ -19,6 +19,7 @@ export function pathHref(repo: RepoRef, path: string, commitId?: string | null):
 }
 
 export const editHref = (repo: RepoRef, path: string) => `${repoHref(repo)}/edit/${encodePath(path)}`;
+export const zipHref = (repo: RepoRef, commitId: string) => `/api/repo${repoHref(repo)}/zip?commit=${commitId}`;
 export const commitHref = (repo: RepoRef, commitId: string) => `${repoHref(repo)}/commit/${commitId}`;
 
 export function commitsHref(repo: RepoRef, { page = 1, committer }: { page?: number; committer?: string } = {}) {
@@ -67,18 +68,6 @@ export function locate(files: RepoFile[], path: string): Location {
 /** The direct children of `folder`, in the order of `files`. */
 export const childrenOf = (files: RepoFile[], folder: string) =>
   files.filter((file) => parentOf(file.path) === folder);
-
-/** Files and folders whose path contains `query`; matches in the name itself come first. */
-export function searchFiles(files: RepoFile[], query: string): RepoFile[] {
-  const wanted = query.trim().toLowerCase();
-  const inName: RepoFile[] = [];
-  const inPath: RepoFile[] = [];
-  for (const file of files) {
-    if (file.name.toLowerCase().includes(wanted)) inName.push(file);
-    else if (file.path.toLowerCase().includes(wanted)) inPath.push(file);
-  }
-  return [...inName, ...inPath];
-}
 
 export function findReadme(files: RepoFile[]): RepoFile | undefined {
   const readmes = files.filter((file) => file.type === 'file' && file.path.toLowerCase() === 'readme.md');

@@ -2,6 +2,7 @@
 // that show them. A server component.
 import { notFound } from 'next/navigation';
 import { BookOpen } from 'lucide-react';
+import { type Draft, loadDrafts, type Person } from '@/components/repo/activity';
 import { MarkdownView } from '@/components/repo/MarkdownView';
 import { findReadme, pathHref } from '@/components/repo/paths';
 import { decodeParam, isUuid, openRepo, orNotFound } from '@/server/access';
@@ -31,9 +32,24 @@ export async function RepoBrowser({ username, repo: repoName, commitId }: RepoBr
 
   // One fixed commit for everything, in case a new one lands meanwhile.
   const shownId = commitId ?? repository.head_commit_id;
-  const [files, commit] = shownId
-    ? await orNotFound(Promise.all([listFiles(opened, shownId), getCommitSummary(opened, shownId)]))
-    : [[], null];
+  const [files, commit, drafts] = shownId
+    ? await orNotFound(
+        Promise.all([
+          listFiles(opened, shownId),
+          getCommitSummary(opened, shownId),
+          // They belong to the latest version, and the page works without them.
+          commitId ? [] : loadDrafts(opened.supabase, opened.access.projectId).catch((error): Draft[] => {
+            console.error('Could not read the live drafts:', error);
+            return [];
+          }),
+        ])
+      )
+    : [[], null, []];
+
+  const canEdit = ({ role }: { role: string }) => role === 'write' || role === 'admin';
+  const writers: Person[] = [repository.creator, ...repository.members.filter(canEdit)].map(({ id, name, avatar }) => ({
+    id, name, avatar,
+  }));
 
   const readme = findReadme(files);
   const isTooLong = (readme?.size ?? 0) > MAX_README_BYTES;
@@ -51,6 +67,10 @@ export async function RepoBrowser({ username, repo: repoName, commitId }: RepoBr
         atCommit={commitId ? { isLatest: commitId === repository.head_commit_id } : undefined}
         canWrite={permissions.write}
         isClosed={repository.closed}
+        projectId={repository.id}
+        isSignedIn={!!opened.access.userId}
+        writers={writers}
+        drafts={drafts}
         readme={
           readme &&
           (isTooLong || source?.trim()) && (
