@@ -7,7 +7,7 @@ import { getMyProfile } from '@/server/users';
 import Link from 'next/link';
 import { Projects } from './Projects';
 
-export const metadata: Metadata = { title: 'Your projects · Colab Editor' };
+export const metadata: Metadata = { title: 'Your projects', robots: { index: false } };
 
 export default async function ProjectsPage() {
   const [profile, projects] = await Promise.all([getMyProfile(), getMyProjects()]);

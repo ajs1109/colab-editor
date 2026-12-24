@@ -1,18 +1,25 @@
 'use client';
 
-import React from 'react';
-import { Computer, Moon, Sun } from 'lucide-react';
+import { Moon, Sun } from 'lucide-react';
 import { useTheme } from 'next-themes';
 import { Button } from '@/components/ui/button';
 
 export function ThemeToggle() {
-  const { setTheme, theme } = useTheme();
+  // Also right for people who never chose a theme and have the one of their system.
+  const { setTheme, resolvedTheme } = useTheme();
 
+  // The icons follow the class on <html>, which is set before the first paint. The server
+  // doesn't know the theme, so nothing here may be rendered from it.
   return (
-        <Button variant="outline" size="icon" onClick={theme === 'light' ? () => setTheme('dark') : () => setTheme('light')}>
-          <Sun className="h-[1.2rem] w-[1.2rem] rotate-0 scale-100 transition-all dark:-rotate-90 dark:scale-0" />
-          <Moon className="absolute h-[1.2rem] w-[1.2rem] rotate-90 scale-0 transition-all dark:rotate-0 dark:scale-100" />
-          <span className="sr-only">Toggle theme</span>
-        </Button>
+    <Button
+      variant="ghost"
+      size="icon"
+      title="Toggle theme"
+      onClick={() => setTheme(resolvedTheme === 'dark' ? 'light' : 'dark')}
+    >
+      <Sun className="h-5 w-5 dark:hidden" aria-hidden />
+      <Moon className="hidden h-5 w-5 dark:block" aria-hidden />
+      <span className="sr-only">Toggle theme</span>
+    </Button>
   );
 }

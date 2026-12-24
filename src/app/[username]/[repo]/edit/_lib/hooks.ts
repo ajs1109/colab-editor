@@ -1,5 +1,4 @@
 import { loader } from '@monaco-editor/react';
-import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import type * as Monaco from 'monaco-editor';
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { defineMonacoThemes } from '@/constants/editor-theme';
@@ -61,19 +60,22 @@ export function useFileSession(connection: RepoConnection | null, file: LoadedFi
 
 /** Names and pictures from the database: what other clients say about themselves isn't reliable. */
 export function usePeople(ids: string[]): Map<string, Person> {
-  const wanted = Array.from(new Set(ids)).sort();
-  const { data } = useQuery({
-    queryKey: ['people', wanted],
-    enabled: wanted.length > 0,
-    staleTime: 5 * 60_000,
-    placeholderData: keepPreviousData,
-    queryFn: async () => {
+  const [people, setPeople] = useState<Map<string, Person>>(new Map());
+  // Those who can't be found are asked for only once.
+  const asked = useRef(new Set<string>());
+  const missing = Array.from(new Set(ids)).filter((id) => !people.has(id)).sort().join();
+  useEffect(() => {
+    const wanted = missing.split(',').filter((id) => id && !asked.current.has(id));
+    if (!wanted.length) return;
+    wanted.forEach((id) => asked.current.add(id));
+    void (async () => {
       const { data, error } = await supabase.from('users').select('id, name, avatar').in('id', wanted);
-      if (error) throw error;
-      return data as Person[];
-    },
-  });
-  return useMemo(() => new Map((data ?? []).map((person) => [person.id, person])), [data]);
+      // Asked for again when someone else comes or goes
+      if (error) return wanted.forEach((id) => asked.current.delete(id));
+      setPeople((now) => new Map([...Array.from(now), ...(data as Person[]).map((person) => [person.id, person] as const)]));
+    })();
+  }, [missing]);
+  return people;
 }
 
 export type MonacoState = { status: 'loading' | 'failed'; monaco: null } | { status: 'ready'; monaco: typeof Monaco };

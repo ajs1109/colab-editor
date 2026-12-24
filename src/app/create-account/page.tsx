@@ -1,5 +1,8 @@
+import type { Metadata } from 'next';
 import { authNextPath } from '@/app/auth/flow';
 import { CreateAccountForm } from './CreateAccountForm';
+
+export const metadata: Metadata = { title: 'Create account', alternates: { canonical: '/create-account' } };
 
 export default async function CreateAccountPage({
   searchParams,

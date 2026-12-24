@@ -1,3 +1,4 @@
+import type { Metadata } from 'next';
 import { Button } from '@/components/ui/button';
 import {
   Card,
@@ -9,6 +10,8 @@ import {
 } from '@/components/ui/card';
 import Link from 'next/link';
 import { authErrorMessage } from '../error-reasons';
+
+export const metadata: Metadata = { title: 'Sign-in problem', robots: { index: false } };
 
 export default async function AuthErrorPage({
   searchParams,

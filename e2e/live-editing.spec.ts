@@ -250,7 +250,7 @@ test('an editor that cannot be loaded still shows the file', async ({ page, prob
   await page.getByRole('button', { name: 'Try again' }).click();
   await new EditorPage(page).ready();
   // The loader package leaves the rejected promise unhandled, although the page handles it.
-  expect(problems.splice(0)).toEqual(['uncaught: ']);
+  expect(problems.splice(0)).toEqual([`uncaught on ${page.url()}: `]);
 });
 
 test.describe('on Windows', () => {

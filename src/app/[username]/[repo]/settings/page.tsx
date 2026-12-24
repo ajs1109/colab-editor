@@ -2,7 +2,7 @@ import type { Metadata } from 'next';
 import { GeneralSettings } from './GeneralSettings';
 import { loadSettings } from './load';
 
-export const metadata: Metadata = { title: 'Settings - Colab Editor' };
+export const metadata: Metadata = { title: 'Settings', robots: { index: false } };
 
 export default async function SettingsPage({
   params,

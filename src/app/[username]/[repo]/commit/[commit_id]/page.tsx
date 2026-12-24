@@ -1,8 +1,14 @@
+import type { Metadata } from 'next';
 import { CommitDetails } from '@/components/repo/CommitDetails';
 import { decodeParam, openRepo, orNotFound } from '@/server/access';
 import { getCommit } from '@/server/commits';
 import { getProject } from '@/server/projects';
 import RepositoryLayout from '../../repoLayout';
+import { commitMetadata } from '../../metadata';
+
+export async function generateMetadata({ params }: { params: Promise<{ username: string; repo: string; commit_id: string }> }): Promise<Metadata> {
+  return commitMetadata(params, (await params).commit_id);
+}
 
 export default async function CommitPage({
   params,

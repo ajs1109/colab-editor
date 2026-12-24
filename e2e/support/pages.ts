@@ -11,11 +11,21 @@ export const toast = (page: Page, text: string | RegExp) =>
 
 /**
  * Opens a page and waits until React has taken it over: what is typed before that is lost.
- * The header only appears then. Returns the HTTP status.
+ * Returns the HTTP status.
  */
 export async function visit(page: Page, path: string): Promise<number | undefined> {
   const response = await page.goto(path);
   await expect(page.getByRole('button', { name: 'Toggle theme' })).toBeVisible();
+  // The page arrives complete from the server, so nothing visible tells. React leaves its
+  // properties on every element it has taken over, part by part where a page has loading states.
+  // Monaco makes its own elements, without React.
+  await page.waitForFunction(() => {
+    const controls = Array.from(document.querySelectorAll('header button, #content :is(a, button, input, textarea)'))
+      .filter((element) => !element.closest('.monaco-editor'));
+    return controls.length > 0 && controls.every((element) => Object.keys(element).some((key) => key.startsWith('__reactProps$')));
+  }, undefined, { timeout: 15_000 });
+  // Effects run just after that.
+  await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => setTimeout(done))));
   return response?.status();
 }
 
