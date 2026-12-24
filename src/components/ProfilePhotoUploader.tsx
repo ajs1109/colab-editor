@@ -20,7 +20,7 @@ interface ProfilePhotoUploaderProps {
 const SIZE = 96;
 
 /** Uploads the file to the user's folder and makes it their picture. Returns its URL. */
-async function saveAvatar(userId: string, file: File): Promise<string | null> {
+async function saveAvatar(userId: string, file: File, hasAvatar: boolean): Promise<string | null> {
   const bucket = supabase.storage.from(AVATAR_BUCKET);
   const path = newAvatarPath(userId, file.type);
   const { error } = await bucket.upload(path, file, {
@@ -29,6 +29,15 @@ async function saveAvatar(userId: string, file: File): Promise<string | null> {
   });
   if (error) {
     console.error('Could not upload the picture:', error);
+    // In one's own folder, only the limit on the number of files (0009_limits.sql) refuses.
+    if (/row-level security/i.test(error.message)) {
+      if (hasAvatar) {
+        throw new ApiError('You have too many uploaded pictures. Remove your present one, then try again.', 403);
+      }
+      // Saving also deletes uploads that were never used, once they are an hour old.
+      await saveProfile({ avatar: null }).catch(() => {});
+      throw new ApiError('You have uploaded too many pictures. Please try again in an hour.', 403);
+    }
     throw new ApiError('The picture could not be uploaded. Please try again.', 0);
   }
   try {
@@ -125,7 +134,7 @@ export function ProfilePhotoUploader({ userId, name, avatar, onChange }: Profile
                 size="sm"
                 disabled={!!busy || !chosen.isLoaded}
                 onClick={() =>
-                  run('upload', () => saveAvatar(userId, chosen.file), 'Your new picture has been saved.')
+                  run('upload', () => saveAvatar(userId, chosen.file, !!avatar), 'Your new picture has been saved.')
                 }
               >
                 Save picture
