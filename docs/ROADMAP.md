@@ -164,21 +164,24 @@ The repo owner applies migrations to the hosted project and does the final click
 
 ## 3. Timeline
 
+Re-baselined on **Dec 24, 2026** (the original plan assumed an Oct 15 start).
 Estimates assume subagents working in parallel waves and the owner reviewing/merging
-and applying migrations **once a day**. The owner's review loop, not coding, is the
-bottleneck.
+and applying migrations **once a working day**; the owner's review loop, not coding,
+is the bottleneck. Holiday days are not counted.
 
-| Wave | Calendar | Content | Exit criteria |
+| Wave | Status / calendar | Content | Exit criteria |
 |---|---|---|---|
-| 0 | Day 1 (Oct 15) | Secrets, test harness, dead-code purge, CI skeleton | CI green, keys rotated |
-| 1 | Days 2–4 (Oct 16–20) | Schema baseline + RLS + RPCs; project creation; API lockdown; auth/user fixes | All tables under RLS; creating a repo works end to end |
-| 2 | Days 5–8 (Oct 21–24) | Repo page/README, history, settings, members & invites, dashboard, public repos, profile/avatars | Definition of done items 1–3, 5–8 |
-| 3 | Days 9–11 (Oct 27–29) | Yjs collaboration, conflict detection, multi-file editor, repo channel | Item 4 |
-| 4 | Days 12–13 (Oct 30–31) | E2E tests, landing polish, docs, release | Item 10; v1.0 tagged |
+| 0 | **Done** (Oct 15) | T00 test harness, T02 CI, T03 dead-code purge | Tests + CI in place |
+| 1 | Dec 24 – Dec 31 | T04 schema + RLS, T05 RPCs, T06 server lockdown, T07 project creation, T08 auth; playground removed | All tables under RLS; creating a repo works end to end |
+| 2 | Jan 4 – Jan 8 | T09–T14: repo page/README, history, settings, members & invites, dashboard, profile/avatars | Definition of done items 1–3, 5–8 |
+| 3 | Jan 11 – Jan 13 | T15 Yjs, T16 conflict-safe saves, T17 multi-file editor | Item 4 |
+| 4 | Jan 14 – Jan 15 | T18 E2E, T19 polish, T20 docs + release | Item 10; v1.0 tagged |
 
-**Target: v1.0 on Friday, Oct 31, 2026.** Realistic range Oct 29 – Nov 6 depending on
-review turnaround and what turns up in the hosted DB (its live schema may differ from
-what the code implies). Stretch items (T16 code runner, T19 binary files) come after v1.0.
+**Target: v1.0 on Friday, Jan 15, 2027.** Realistic range Jan 13 – Jan 22.
+
+Decisions taken (Dec 24): drop task-board tables in a separate migration; usernames
+changeable with validation and a warning; Yjs for live editing; delete the code
+playground. Wave 1 interfaces are fixed in `docs/wave1-contract.md`.
 
 ---
 
