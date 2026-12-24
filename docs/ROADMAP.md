@@ -41,7 +41,8 @@ labels, statuses, priorities, sizes, activities, comments) is deleted, not finis
 ## 2. Target design
 
 > Revised Dec 24, 2026 after an architecture review. For Wave 1 details (permissions, RPC
-> signatures, names, limits) `docs/wave1-contract.md` is authoritative.
+> signatures, names, limits) `docs/wave1-contract.md` is authoritative; for Waves 2 and 3,
+> `docs/wave2-contract.md`.
 
 ### 2.1 Frontend (Next.js 15 App Router)
 
@@ -164,7 +165,7 @@ that loop, not coding, is the bottleneck. Holiday days are not counted.
 |---|---|---|---|
 | 0 | **Done** | T00 test harness, T02 CI, T03 dead-code purge | Tests + CI in place |
 | Pre | **Done** (Dec 24) | T24 dependencies, contract, test stubs | All checks green |
-| 1 | Dec 24 – Jan 1 | A: T04, T07, T08, T15a. B: T05, T06 | Permissions tested, incl. forgery and escalation; creating a repo works end to end; 3-client editing test converges |
+| 1 | **Done** (Dec 24) | A: T04, T07, T08, T15a. B: T05, T06 | Permissions tested, incl. forgery and escalation; creating a repo works end to end; 3-client editing test converges |
 | 2 | Jan 4 – Jan 8 | T09–T14, T26, T15b | Definition of done items 1–3, 5–8; private live channels |
 | 3 | Jan 11 – Jan 15 | T16, T17 (reduced), T28, T29, T30 | Item 4 |
 | 4 | Jan 18 – Jan 22 | T18 + T31 E2E, staging soak with two real people, T19, T20 | Item 10; v1.0 tagged |
@@ -323,7 +324,7 @@ Danger zone), `src/app/api/repo/[username]/[repo]/route.ts` · after T06
 **T17 · Multi-file editor layout** · M · Owns: `src/app/[username]/[repo]/edit/**` · after T16
 - File tree sidebar; create/rename from it. Tabs are optional and don't block release.
 
-**T28 · Rate limits** · M · Owns: `supabase/migrations/0008_limits.sql`, `supabase/tests/5x_*`
+**T28 · Rate limits** · M · Owns: `supabase/migrations/0009_limits.sql`, `supabase/tests/7x_*`
 - Postgres-based `check_rate` → PT429 on repo creation, commits and invites (invite email is the
   spam risk). Includes clean-up of old rows. Live-edit limits only if the soak shows a need.
 

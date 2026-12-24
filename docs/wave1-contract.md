@@ -30,7 +30,8 @@ code writes tables directly and reads `users.email`, which the new permissions f
 | `0005_auth_user_trigger.sql` | T08 |
 | `0006_storage.sql` | T14 (Wave 2) |
 | `0007_collab.sql` | T26 (Wave 2) |
-| `0008_limits.sql` | T28 (Wave 3) |
+| `0008_invites.sql` | T12 (Wave 2) |
+| `0009_limits.sql` | T28 (Wave 3) |
 
 DB test files: `supabase/tests/1x_*.test.sql` (T04), `2x_*` (T05), `3x_*` (T08),
 `9x_meta.test.sql` (T04 creates, see below). `supabase/tests/auth_stub.sql` and
