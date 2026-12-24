@@ -1,46 +1,27 @@
-// app/[username]/[repo]/layout.tsx
 'use client';
 
-import { RepoHeader } from '@/components/repo/RepoHeader';
 import { usePathname } from 'next/navigation';
-import { useMemo } from 'react';
+import { RepoHeader, type RepoTab } from '@/components/repo/RepoHeader';
+import type { RepositoryDetails } from '@/server/projects';
+import type { RepoPermissions } from '@/utils/supabase/repo-files';
 
+function tabFor(pathname: string): RepoTab {
+  const page = pathname.split('/')[3];
+  if (page === 'commits' || page === 'commit') return 'commits';
+  return page === 'settings' ? 'settings' : 'code';
+}
+
+/** The frame around every page of a repository. `repoData` is what getProject returns. */
 export default function RepositoryLayout({
   children,
-  repoData,
+  repoData: { repository, permissions },
 }: {
   children: React.ReactNode;
-  repoData: {
-    repository: any;
-    permissions: any;
-  };
+  repoData: { repository: RepositoryDetails; permissions: RepoPermissions };
 }) {
-  const pathname = usePathname();
-  
-  // Extract current tab from URL
-  const currentTab = useMemo(() => {
-    if (pathname?.endsWith('/commits')) return 'commits';
-    if (pathname?.endsWith('/security')) return 'security';
-    if (pathname?.endsWith('/settings')) return 'settings';
-    if(pathname?.endsWith(`/${repoData.repository.name}`)) return 'code';
-    return 'security';
-  }, [pathname]);
-
-  // Extract username from URL
-  const username = useMemo(() => {
-    return pathname?.split('/')[1] || '';
-  }, [pathname]);
-
   return (
-    <div className="min-h-screen bg-background text-foreground">
-      <RepoHeader
-        repo={repoData.repository}
-        owner={repoData.repository.creator}
-        currentUser={repoData.repository.creator}
-        currentTab={currentTab}
-        username={username}
-        permissions={repoData.permissions}
-      />
+    <div className="min-h-[calc(100vh-4rem)] bg-background text-foreground">
+      <RepoHeader repository={repository} permissions={permissions} currentTab={tabFor(usePathname() ?? '')} />
       {children}
     </div>
   );

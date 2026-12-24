@@ -1,4 +1,3 @@
-// app/[username]/[repo]/commit/[commit_id]/page.tsx
 import { CommitDetails } from '@/components/repo/CommitDetails';
 import { decodeParam, openRepo, orNotFound } from '@/server/access';
 import { getCommit } from '@/server/commits';
@@ -15,19 +14,13 @@ export default async function CommitPage({
   const [project, { commit, changes }] = await orNotFound(
     Promise.all([getProject(opened), getCommit(opened, commit_id)])
   );
-  const { repository, permissions } = project;
+  const { creator, name } = project.repository;
 
   return (
     <RepositoryLayout repoData={project}>
-      <div className="container py-8">
-        <CommitDetails
-          commit={commit}
-          changes={changes}
-          repo={repository.name}
-          username={repository.creator.name}
-          permissions={permissions}
-        />
-      </div>
+      <main className="container px-4 py-6 sm:px-8">
+        <CommitDetails repo={{ owner: creator.name, name }} commit={commit} changes={changes} />
+      </main>
     </RepositoryLayout>
   );
 }
