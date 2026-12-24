@@ -377,6 +377,35 @@ describe('a commit from elsewhere', () => {
 });
 
 describe('a renamed or deleted file', () => {
+  it('still offers a version that was waiting for a decision', async () => {
+    const repo = new FakeRepo();
+    const a = repo.open('ada');
+    await repo.clock.advance(1_000);
+    a.type('mine ');
+    repo.commitElsewhere('theirs\n');
+    await repo.clock.advance(3_000);
+    expect(a.view().conflict).not.toBeNull();
+    repo.commitElsewhere(null);
+    await repo.clock.advance(3_000);
+    expect(a.view()).toMatchObject({ gone: { text: 'mine one\ntwo\n', changed: true }, conflict: null, unsafe: true });
+  });
+
+  it.each([0, 10, 25, 60, 500])('keeps uncommitted edits, whichever way it is noticed first (loading takes %s ms)', async (ms) => {
+    const repo = new FakeRepo();
+    const slow = () => new Promise<void>((resolve) => void repo.clock.setTimeout(resolve, ms));
+    const a = repo.open('ada', { loadFile: () => slow().then(() => repo.version()) });
+    await repo.clock.advance(1_000);
+    a.type('mine ');
+    await repo.clock.advance(3_000);
+    repo.commitElsewhere(null);
+    for (let i = 0; i < 20; i++) {
+      await repo.clock.advance(500);
+      repo.checkHeads();
+    }
+    expect(a.view().gone).toEqual({ text: 'mine one\ntwo\n', changed: true });
+    expect(a.view().unsafe).toBe(true);
+  });
+
   it('is reported, with the text, and comes back', async () => {
     const repo = new FakeRepo();
     const a = repo.open('ada');

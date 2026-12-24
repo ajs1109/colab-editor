@@ -381,7 +381,7 @@ export class FileSession {
       if (this.destroyed) return;
       const seq = upstream && upstream.commitId === notice?.commitId ? notice.seq : null;
       if (!upstream) {
-        if (!this.gone) this.markGone(this.lost?.yours ?? this.provider?.text.toString() ?? this.base.text);
+        this.markGone(this.lost?.yours ?? this.provider?.text.toString() ?? this.base.text);
       } else if (this.gone) {
         // It is back, for example because the rename was reverted.
         if (this.gone.changed) this.lost = { yours: this.gone.text, cause: 'reset' };
@@ -404,7 +404,11 @@ export class FileSession {
   }
 
   private markGone(text: string) {
+    // Noticed twice, by the ended draft and by the commit. Only the first still had the text.
+    if (this.gone) return this.publish();
     if (this.provider?.isReady) text = this.provider.text.toString();
+    const undecided = this.conflicts.shift()?.yours;
+    if (undecided !== undefined) text = undecided;
     this.gone = { text, changed: this.options.canWrite && text !== this.base.text };
     this.lost = null;
     void this.releaseProvider();

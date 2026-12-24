@@ -123,7 +123,7 @@ export function FileEditor({ repo, connection, monaco, file }: FileEditorProps) 
             <SaveStatus status={view ? describeStatus(view) : { tone: 'busy', label: 'Opening…', canRetry: false }} onRetry={() => session?.retry()} />
             {view?.changed && (
               <p className="flex min-w-0 flex-1 items-center gap-1 text-xs text-muted-foreground">
-                <span className="truncate">
+                <span className="truncate" title={listNames(view.changedBy, myId) || undefined}>
                   Uncommitted changes{view.changedBy.length > 0 && ` by ${listNames(view.changedBy, myId)}`}
                 </span>
                 {!view.lock && (

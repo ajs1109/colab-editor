@@ -214,6 +214,7 @@ test('a file deleted or a repository closed while it is open', async ({ openAs }
   await deleteFile(ada, repo, FILE);
   await expect(page.getByRole('heading', { name: 'This file was renamed or deleted' })).toBeVisible();
   await expect(page.getByLabel('Last text of the file')).toHaveText('one\nx');
+  await expect(page.getByText('Its uncommitted changes are only here')).toBeVisible();
 });
 
 test('live editing uses private channels only', async ({ page }) => {
