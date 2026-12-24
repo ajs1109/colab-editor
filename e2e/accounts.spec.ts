@@ -26,7 +26,8 @@ test('sign up, confirm by email, choose a username, create a repository', async 
   await expect(repo.content()).toContainText('Hello there.');
 
   await visit(page, '/projects');
-  await expect(page.getByText(name)).toBeVisible();
+  // Exactly one: strict mode fails if the project is listed twice.
+  await expect(page.getByRole('link', { name, exact: true })).toBeVisible();
 });
 
 test('a taken or reserved username is refused', async ({ page }) => {

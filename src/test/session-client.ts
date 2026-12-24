@@ -1,6 +1,7 @@
 // In-memory Supabase client for the settings, members and invitation routes. Unlike
 // fake-supabase.ts it has updates, and writes return the rows they changed, so tests can
 // tell a write that row-level security refused (no rows, no error) from one that worked.
+import { ilike } from './ilike';
 import { vi } from 'vitest';
 
 type Row = Record<string, any>;
@@ -41,6 +42,7 @@ export function createSessionClient(db: Record<string, Row[]>, userId: string | 
       delete: () => ((op = 'delete'), builder),
       order: () => builder,
       eq: (column: string, value: unknown) => (filters.push((row) => row[column] === value), builder),
+      ilike: (column: string, pattern: string) => (filters.push((row) => ilike(row[column], pattern)), builder),
       in: (column: string, list: unknown[]) => (filters.push((row) => list.includes(row[column])), builder),
       maybeSingle: async () => {
         const { data, error } = run();

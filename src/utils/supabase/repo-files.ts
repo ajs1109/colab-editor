@@ -17,6 +17,8 @@ export type RepoPermissions = { read: boolean; write: boolean; admin: boolean };
 
 export interface RepoAccess {
   projectId: string;
+  /** As stored. The one in the address may differ in upper and lower case. */
+  name: string;
   ownerId: string;
   userId: string | null;
   permissions: RepoPermissions;
@@ -182,13 +184,14 @@ export async function getRepoAccess(
   if (ownerError) throw databaseError(ownerError);
   if (!owner) throw new RepoError('User not found', 404);
 
-  const { data: project, error: projectError } = await supabase
+  // Names are unique regardless of case. PostgREST has no way to escape "*", hence the second check.
+  const { data: candidates, error: projectError } = await supabase
     .from('projects')
-    .select('id, created_by, is_public')
+    .select('id, name, created_by, is_public')
     .eq('created_by', owner.id)
-    .eq('name', repo)
-    .maybeSingle();
+    .ilike('name', repo.replace(/[\\%_]/g, '\\$&'));
   if (projectError) throw databaseError(projectError);
+  const project = candidates.find(({ name }) => name.toLowerCase() === repo.toLowerCase());
   if (!project) throw new RepoError('Repository not found', 404);
 
   const {
@@ -219,7 +222,7 @@ export async function getRepoAccess(
     }
   }
 
-  return { projectId: project.id, ownerId: project.created_by, userId: user?.id ?? null, permissions };
+  return { projectId: project.id, name: project.name, ownerId: project.created_by, userId: user?.id ?? null, permissions };
 }
 
 async function getHeadCommitId(supabase: SupabaseClient, projectId: string): Promise<string | null> {

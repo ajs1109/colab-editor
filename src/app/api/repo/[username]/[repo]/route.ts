@@ -78,8 +78,7 @@ export async function DELETE(req: Request, { params }: Context) {
     if (access.userId !== access.ownerId) return errorResponse('Only the owner can delete this project', 403);
 
     const { confirm } = await readObject(req);
-    // openRepo found the project under exactly this name.
-    if (confirm !== repo) return errorResponse('Type the name of the project to confirm', 400);
+    if (confirm !== access.name) return errorResponse('Type the name of the project to confirm', 400);
 
     const { data, error } = await supabase.from('projects').delete().eq('id', access.projectId).select('id');
     if (error) throw error;

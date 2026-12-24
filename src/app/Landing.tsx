@@ -3,7 +3,6 @@ import React from 'react';
 import { Button } from '@/components/ui/button';
 import { Code, GitBranch, Users, Clock, Share2, Terminal, GitCommit, ArrowRight } from 'lucide-react';
 import Image from 'next/image';
-import { useTheme } from 'next-themes';
 import Link from 'next/link';
 import { useEffect, useState } from 'react';
 import { createClient } from '@/lib/apiClient';
@@ -43,7 +42,6 @@ const features = [
 ];
 
 const LandingPage: React.FC = () => {
-  const { resolvedTheme } = useTheme();
   const [user, setUser] = useState<User | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const supabase = createClient();
@@ -130,11 +128,7 @@ const LandingPage: React.FC = () => {
         <div className="relative w-full max-w-[1200px] mx-auto mt-20">
           <div className="relative bg-background/95 backdrop-blur rounded-lg shadow-2xl border overflow-hidden">
             <Image
-              src={
-                resolvedTheme === 'dark'
-                  ? '/colab-editor-dark.png.png'
-                  : '/colab-editor-dark.png'
-              }
+              src="/colab-editor-dark.png"
               alt="CoLab Editor interface showing real-time collaboration"
               width={1824}
               height={1080}

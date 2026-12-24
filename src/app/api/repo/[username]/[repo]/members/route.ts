@@ -68,7 +68,7 @@ export async function POST(
         projectId: access.projectId,
         inviter: inviter.data?.name ?? null,
         owner: owner.data?.name ?? null,
-        project: repo,
+        project: access.name,
       });
     }
     return NextResponse.json({ id, email: result }, { status: 201 });
