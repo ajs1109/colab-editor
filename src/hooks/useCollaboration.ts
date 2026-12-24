@@ -112,7 +112,11 @@ export function useCollaboration({ roomId, user, editor, onRemoteSave }: UseColl
       .on('presence', { event: 'sync' }, () => {
         const state = channel.presenceState<Omit<Collaborator, 'clientId'>>();
         const list: Collaborator[] = Object.entries(state)
-          .map(([key, metas]) => ({ ...metas[metas.length - 1], clientId: key }))
+          // Derive the colour locally: it ends up in a <style> tag, so a peer must not supply it.
+          .map(([key, metas]) => {
+            const meta = metas[metas.length - 1];
+            return { ...meta, clientId: key, color: colorForUser(String(meta.userId)) };
+          })
           .sort((a, b) => a.joinedAt - b.joinedAt);
         setCollaborators(list);
       })
