@@ -128,14 +128,12 @@ describe('repository reads', () => {
     expect((await getCommits(repo, 2, 1)).commits.map((c) => c.message)).toEqual(['first']);
   });
 
-  it('returns a commit with the text before and after', async () => {
+  it('returns a commit with its changes, without contents', async () => {
     const { commit, changes } = await getCommit(await openRepo('ada', 'open'), C2);
     expect(commit.parent_commit).toMatchObject({ id: C1, message: 'first' });
-    expect(changes.map((c) => [c.new_path, c.old_content, c.new_content])).toEqual([
-      ['a', undefined, 'new'],
-      ['b', 'old', 'new'],
-      ['z', undefined, undefined], // pure rename: nothing to load
-    ]);
+    expect(changes.map((c) => [c.new_path, c.same_content])).toEqual([['a', false], ['b', false], ['z', true]]);
+    expect(changes[1]).not.toHaveProperty('new_blob_sha');
+    expect(selects.map((s) => s.table)).not.toContain('blobs');
   });
 
   it('does not return commits of another project, or for a malformed id', async () => {

@@ -1,107 +1,139 @@
-// RepoHeader.tsx
-import { Repository, User } from '@/types/project';
-import { Icons } from '@/components/ui/icons';
-import { format } from 'date-fns';
-import { type AvatarType as Avatar, AvatarCircles } from '../magicui/avatar-circles';
+import { Archive, Code, GitCommitHorizontal, Globe, Lock, Settings } from 'lucide-react';
 import Link from 'next/link';
+import type { ReactNode } from 'react';
+import { cn } from '@/lib/utils';
+import type { RepositoryDetails } from '@/server/projects';
+import type { RepoPermissions } from '@/utils/supabase/repo-files';
+import { commitsHref, repoHref } from './paths';
+import { PersonAvatar, PersonLink, profileHref } from './Person';
 
-interface RepoHeaderProps {
-  repo: Repository;
-  owner: IUser;
-  currentUser?: IUser;
-  currentTab: 'code' | 'commits' | 'security' | 'settings';
-  username: string;
-  permissions: {
-    read: boolean;
-    write: boolean;
-    admin: boolean;
-  };
-}
+export type RepoTab = 'code' | 'commits' | 'settings';
 
-export function RepoHeader({ 
-  repo, 
-  owner, 
-  currentUser, 
+const MAX_AVATARS = 5;
+
+export function RepoHeader({
+  repository,
+  permissions,
   currentTab,
-  username,
-  permissions
-}: RepoHeaderProps) {
-  const isCreator = currentUser?.id === owner.id;
-  const memberCount = repo.members?.length || 1;
-  const creationDate = format(new Date(repo.created_at), 'MMM d, yyyy');
-  const avatarUrls: Avatar[] = repo.members?.map(member => ({
-    imageUrl: member.avatar,
-    profileUrl: `/${member.name}`,
-    name: member.name 
-  })) || [];
+}: {
+  repository: RepositoryDetails;
+  permissions: RepoPermissions;
+  currentTab: RepoTab;
+}) {
+  const { creator } = repository;
+  const repo = { owner: creator.name, name: repository.name };
+  // The owner has a membership row too, but may lack one in old repositories.
+  const members = [creator, ...repository.members.filter((member) => member.id !== creator.id)];
+  const hidden = members.length - MAX_AVATARS;
+  const created = new Date(repository.created_at);
 
-   const tabs = [
-    { id: 'code', name: 'Code', icon: <Icons.code className="h-4 w-4" /> },
-    { id: 'commits', name: 'Commits', icon: <Icons.gitCommit className="h-4 w-4" /> },
-    ...(permissions.admin ? [
-      { id: 'security', name: 'Security', icon: <Icons.shield className="h-4 w-4" /> },
-      { id: 'settings', name: 'Settings', icon: <Icons.settings className="h-4 w-4" /> }
-    ] : [])
+  const tabs = [
+    { id: 'code', name: 'Code', href: repoHref(repo), icon: Code },
+    { id: 'commits', name: 'Commits', href: commitsHref(repo), icon: GitCommitHorizontal },
+    ...(permissions.admin
+      ? [{ id: 'settings', name: 'Settings', href: `${repoHref(repo)}/settings`, icon: Settings }]
+      : []),
   ];
 
   return (
-    <header className="bg-background/80 backdrop-blur-md border-b border-border sticky top-0 z-50">
-      {/* Top section with repo info */}
-      <div className="flex items-start justify-between px-8 pt-5">
-        <div className="flex items-start gap-4">
-          <Icons.folder className="h-7 w-7 text-primary mt-1" />
-          <div>
-            <h1 className="text-2xl font-bold flex items-center gap-4">
-              {owner.name} / {repo.name}
-            </h1>
-            <p className="text-muted-foreground">{repo.description}</p>
+    <header className="border-b bg-muted/30">
+      <div className="container px-4 pt-5 sm:px-8">
+        <div className="flex flex-wrap items-start justify-between gap-x-8 gap-y-3">
+          <div className="min-w-0 max-w-full">
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+              <h1 className="min-w-0 text-xl [overflow-wrap:anywhere] sm:text-2xl">
+                <PersonLink name={creator.name} className="text-muted-foreground hover:text-foreground" />
+                <span className="mx-1.5 text-muted-foreground" aria-hidden>
+                  /
+                </span>
+                <Link href={repoHref(repo)} className="font-semibold hover:underline">
+                  {repository.name}
+                </Link>
+              </h1>
+              <Status icon={repository.is_public ? Globe : Lock}>{repository.is_public ? 'Public' : 'Private'}</Status>
+              {repository.closed && (
+                <Status icon={Archive} className="border-amber-500/50 bg-amber-500/10 text-amber-800 dark:text-amber-300">
+                  Closed
+                </Status>
+              )}
+            </div>
+            {repository.description && (
+              <p className="mt-2 max-w-3xl text-sm text-muted-foreground [overflow-wrap:anywhere]">
+                {repository.description}
+              </p>
+            )}
           </div>
-        </div>
-        
-        {/* Right-aligned metadata */}
-        <div className="flex flex-col items-end gap-2 text-sm">
-          {/* Repo status */}
-          {repo.is_public ? (
-            <div className="flex items-center gap-2 px-3 py-1 bg-muted/20 rounded-full">
-              <Icons.globe className="h-4 w-4" />
-              <span>Public</span>
-            </div>
-          ) : (
-            <div className="flex items-center gap-2">
-              <div className="flex items-center gap-2 px-3 py-1 bg-muted/20 rounded-full">
-                <Icons.globe className="h-4 w-4" />
-              <span>Private</span>
-              </div>
-              <span className="text-muted-foreground">
-                {memberCount} {memberCount === 1 ? 'member' : 'members'}
-              </span>
-              <AvatarCircles numPeople={memberCount - 3} avatarUrls={avatarUrls} />
-            </div>
-          )}
 
-          {/* Creation info */}
-          <div className="flex items-center gap-2 text-muted-foreground">
-            <Icons.calendar className="h-4 w-4" />
-            <span>
-              {isCreator ? 'Created by you' : `Created by ${owner.name}`} • {creationDate}
-            </span>
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm text-muted-foreground">
+            <ul className="flex list-none -space-x-2" aria-label="Members">
+              {members.slice(0, MAX_AVATARS).map((member) => {
+                const href = profileHref(member.name);
+                const avatar = <PersonAvatar person={member} className="h-8 w-8 border-2 border-background" />;
+                return (
+                  <li key={member.id} title={member.name}>
+                    {href ? (
+                      <Link
+                        href={href}
+                        aria-label={member.name}
+                        className="relative block rounded-full outline-none focus-visible:z-10 focus-visible:ring-2 focus-visible:ring-ring"
+                      >
+                        {avatar}
+                      </Link>
+                    ) : (
+                      avatar
+                    )}
+                  </li>
+                );
+              })}
+              {hidden > 0 && (
+                <li className="relative flex h-8 min-w-8 items-center justify-center rounded-full border-2 border-background bg-muted px-1 text-xs font-medium">
+                  +{hidden}
+                  <span className="sr-only"> more members</span>
+                </li>
+              )}
+            </ul>
+            <p>
+              Created by <PersonLink name={creator.name} className="font-medium text-foreground" /> on{' '}
+              <time dateTime={repository.created_at} className="whitespace-nowrap">
+                {created.toLocaleDateString('en-US', { dateStyle: 'medium', timeZone: 'UTC' })}
+              </time>
+            </p>
           </div>
         </div>
+
+        <nav aria-label="Repository" className="-mx-1 mt-4 flex overflow-x-auto">
+          {tabs.map(({ id, name, href, icon: Icon }) => (
+            <Link
+              key={id}
+              href={href}
+              aria-current={currentTab === id ? 'page' : undefined}
+              className={cn(
+                'flex items-center gap-2 whitespace-nowrap border-b-2 px-3 py-3 text-sm font-medium outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring sm:px-4',
+                currentTab === id
+                  ? 'border-foreground text-foreground'
+                  : 'border-transparent text-muted-foreground hover:border-border hover:text-foreground'
+              )}
+            >
+              <Icon className="h-4 w-4" aria-hidden />
+              {name}
+            </Link>
+          ))}
+        </nav>
       </div>
-
-      {/* Navigation tabs */}
-      <nav className="flex px-2">
-        {tabs.map((tab) => (
-          <Link
-            key={tab.id}
-            href={`/${username}/${repo.name}/${tab.id === 'code' ? '' : tab.id}`}
-            className={`flex items-center px-6 py-4 text-sm font-medium gap-2 border-b-2 ${currentTab === tab.id ? 'border-foreground text-foreground' : 'border-transparent text-muted-foreground hover:text-foreground hover:bg-muted/50'}`}
-          >
-            {tab.icon}
-            <span>{tab.name}</span>
-          </Link>
-        ))}
-      </nav>
     </header>
+  );
+}
+
+function Status({ icon: Icon, className, children }: { icon: typeof Lock; className?: string; children: ReactNode }) {
+  return (
+    <span
+      className={cn(
+        'inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-xs font-medium text-muted-foreground',
+        className
+      )}
+    >
+      <Icon className="h-3 w-3" aria-hidden />
+      {children}
+    </span>
   );
 }
