@@ -28,7 +28,7 @@ export interface PushResult {
 }
 
 /**
- * Durable log of one file's live edits; each instance is for one doc. Matches the planned RPCs
+ * Durable log of one file's live edits; each instance is for one doc. Matches the RPCs
  * `collab_open`, `collab_push` and `collab_compact`.
  *
  * Errors: `StaleGenerationError` and `StoreRejectedError` as described there. Anything else is
@@ -55,11 +55,21 @@ export class StaleGenerationError extends Error {
   }
 }
 
+export type RejectionReason = 'signed_out' | 'forbidden' | 'closed' | 'missing' | 'too_large' | 'other';
+
 /** The store refused and will keep refusing (no permission, too large…). Not retried by itself. */
 export class StoreRejectedError extends Error {
-  constructor(message: string) {
+  constructor(message: string, readonly reason: RejectionReason = 'other') {
     super(message);
     this.name = 'StoreRejectedError';
+  }
+}
+
+/** The committed text offered as the first version of a draft is no longer the latest one. */
+export class SeedOutdatedError extends StoreRejectedError {
+  constructor() {
+    super('Someone committed a newer version of this file');
+    this.name = 'SeedOutdatedError';
   }
 }
 

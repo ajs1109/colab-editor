@@ -27,7 +27,7 @@
 import type * as Monaco from 'monaco-editor';
 import type { Awareness } from 'y-protocols/awareness';
 import * as Y from 'yjs';
-import { type PeerState, type RelativePositionJSON, colorForUser, parsePeerState } from './peers';
+import { type CollabUser, type RelativePositionJSON, colorForUser, parsePeerState } from './peers';
 import { type TextEdit, diffText, isHighSurrogate, isLowSurrogate, normalizeText, toWellFormed } from './text';
 
 type Editor = Monaco.editor.IStandaloneCodeEditor;
@@ -45,6 +45,8 @@ export interface MonacoBindingOptions {
   awareness?: Awareness | null;
   /** Without write access, changes to the model are reverted rather than shared. */
   readOnly?: boolean;
+  /** The name to show at a peer's cursor. By default what the peer says, which may be a lie. */
+  nameOf?: (user: CollabUser) => string;
   /** Where to add the cursor styles. */
   document?: Document | null;
 }
@@ -59,6 +61,7 @@ export class MonacoBinding {
   private readonly model: Model;
   private readonly awareness: Awareness | null;
   private readonly readOnly: boolean;
+  private readonly nameOf: (user: CollabUser) => string;
   private readonly decorations = new Map<Editor, Monaco.editor.IEditorDecorationsCollection>();
   private readonly style: HTMLStyleElement | null = null;
   private readonly cleanups: (() => void)[] = [];
@@ -78,6 +81,7 @@ export class MonacoBinding {
     this.model = options.model;
     this.awareness = options.awareness ?? null;
     this.readOnly = options.readOnly ?? false;
+    this.nameOf = options.nameOf ?? ((user) => user.name);
 
     this.resetModel();
     this.undoManager = this.readOnly ? null : new Y.UndoManager(this.text, { trackedOrigins: new Set([this]) });
@@ -119,6 +123,22 @@ export class MonacoBinding {
 
   redo() {
     if (!this.isDestroyed) this.undoManager?.redo();
+  }
+
+  /** Changes the whole text for everyone, as one step that this user can undo. */
+  replaceText(target: string) {
+    if (this.isDestroyed || !this.undoManager) return;
+    const edit = diffText(this.text.toString(), normalizeText(target));
+    if (!edit) return;
+    this.undoManager.stopCapturing();
+    // Not changeText(): here the model has to follow the text.
+    this.doc.transact(() => this.applyToText(edit), this);
+    this.undoManager.stopCapturing();
+  }
+
+  /** Draws the peers' cursors again, for when `nameOf` has learnt a name. */
+  refreshPeers() {
+    if (!this.isDestroyed) this.renderPeers();
   }
 
   destroy() {
@@ -382,7 +402,7 @@ export class MonacoBinding {
       const anchor = this.resolve(peer.selection.anchor);
       const head = this.resolve(peer.selection.head);
       if (anchor === null || head === null) return;
-      css.push(peerCss(clientId, peer));
+      css.push(peerCss(clientId, peer.user.id, this.nameOf(peer.user)));
       if (anchor !== head) {
         decorations.push({
           range: this.range(Math.min(anchor, head), Math.max(anchor, head)),
@@ -445,13 +465,13 @@ export function cssString(text: string) {
   return `"${escaped.join('')}"`;
 }
 
-function peerCss(clientId: number, { user }: PeerState) {
-  const color = colorForUser(user.id);
+function peerCss(clientId: number, userId: string, name: string) {
+  const color = colorForUser(userId);
   return `
 .collab-selection-${clientId} { background-color: ${color}; opacity: 0.25; }
 .collab-cursor-${clientId} { border-left: 2px solid ${color}; margin-left: -1px; }
 .collab-cursor-${clientId}::after {
-  content: ${cssString(user.name)}; position: absolute; transform: translateY(-100%);
+  content: ${cssString(name)}; position: absolute; transform: translateY(-100%);
   background: ${color}; color: #0a0a0f; font-size: 10px; font-weight: 600;
   padding: 0 4px; border-radius: 3px 3px 3px 0; white-space: nowrap; pointer-events: none;
 }`;

@@ -270,3 +270,37 @@ describe('MonacoBinding selections and peers', () => {
     again.destroy();
   });
 });
+
+it('replaces the whole text as one step that can be undone by itself', () => {
+  const { model, text, binding, updateCount } = setup('one two');
+  model.edit([[7, 0, '!']]);
+  binding.replaceText('one\r\n2');
+  expect([text.toString(), model.getValue()]).toEqual(['one\n2', 'one\n2']);
+  expect(updateCount()).toBe(2);
+  model.edit([[5, 0, '?']]);
+  binding.undo();
+  expect(text.toString()).toBe('one\n2');
+  binding.undo();
+  expect([text.toString(), model.getValue()]).toEqual(['one two!', 'one two!']);
+  binding.undo();
+  expect(text.toString()).toBe('one two');
+});
+
+it('can show other names than the ones that peers claim', () => {
+  const { awareness, doc, style, text } = setup('abc');
+  const position = Y.relativePositionToJSON(Y.createRelativePositionFromTypeIndex(text, 1));
+  let known = false;
+  const binding = new MonacoBinding({
+    monaco: fakeMonaco, text, model: new FakeModel('').real, awareness,
+    nameOf: ({ id }) => (known ? `real${id}` : 'unknown'),
+    document: { createElement: () => style, head: { appendChild: () => {} } } as unknown as Document,
+  });
+  awareness.states.set(doc.clientID + 1, { user: { id: '7', name: 'Impostor' }, selection: { anchor: position, head: position } });
+  binding.refreshPeers();
+  expect(style.textContent).toContain('"unknown"');
+  known = true;
+  binding.refreshPeers();
+  expect(style.textContent).toContain('"real7"');
+  expect(style.textContent).not.toContain('Impostor');
+  binding.destroy();
+});

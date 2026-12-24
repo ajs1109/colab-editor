@@ -13,6 +13,12 @@ export interface CollabTransport {
   on(event: string, callback: (bytes: Uint8Array) => void): () => void;
   readonly status: TransportStatus;
   onStatus(callback: (status: TransportStatus) => void): () => void;
+  /**
+   * User ids of the signed-in people connected, one per tab. Includes this client and people
+   * who may only read, who can't send anything. Anyone can claim any id.
+   */
+  readonly viewers?: readonly string[];
+  onViewers?(callback: () => void): () => void;
   close(): void;
 }
 

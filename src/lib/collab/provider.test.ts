@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 import * as Y from 'yjs';
 import { listPeers } from './peers';
 import { encodeFrame, isValidUpdate } from './protocol';
-import type { StaleInfo } from './provider';
+import { type StaleInfo, messageInterval } from './provider';
 import { MemoryCollabServer, MemoryCollabStore, StaleGenerationError } from './store';
 import { Room, textOf } from './test-room';
 import { TEXT_NAME, createSeed } from './text';
@@ -630,4 +630,130 @@ it('saves again after a peer stored the edit that this client failed to store fo
   await room.clock.advance(5000);
   expect(b.provider.getStatus()).toMatchObject({ state: 'saved', unsaved: false });
   expect(room.server.replay()).toBe(textOf(b));
+});
+
+describe('saying what a commit contains', () => {
+  /** The text that log entries up to `seq` give. */
+  const upTo = (room: Room, seq: number) => {
+    const { snapshot, updates } = room.server.open(null)!;
+    const doc = new Y.Doc();
+    Y.applyUpdate(doc, snapshot!);
+    updates.slice(0, seq).forEach((update) => Y.applyUpdate(doc, update));
+    return doc.getText(TEXT_NAME).toString();
+  };
+
+  it('has no cursor before it is loaded or after it ended', async () => {
+    const room = new Room();
+    const a = room.join();
+    expect(a.provider.cursor).toBeNull();
+    await room.clock.advance(100);
+    expect(a.provider.cursor).toEqual({ generation: 1, seq: 0 });
+    room.server.reset(createSeed('new'));
+    a.provider.checkStore();
+    await room.clock.advance(100);
+    expect(a.provider.getStatus().state).toBe('stale');
+    expect(a.provider.cursor).toBeNull();
+  });
+
+  it("does not claim a peer's edits that it has not seen", async () => {
+    const room = new Room();
+    const [a, b] = [room.join(), room.join()];
+    await room.clock.advance(1_000);
+    a.transport.setOnline(false);
+    b.provider.text.insert(0, 'B');
+    await room.clock.advance(2_000);
+    a.provider.text.insert(4, 'A');
+    await room.clock.advance(1_600);
+    // The last push result was 2, but entry 1 is unknown here.
+    expect(room.server.open(null)!.seq).toBe(2);
+    expect(textOf(a)).toBe('seedA');
+    expect(a.provider.cursor!.seq).toBe(0);
+
+    const flushed = a.provider.flush();
+    await room.clock.advance(200);
+    expect(await flushed).toBe(true);
+    expect(textOf(a)).toBe('BseedA');
+    expect(a.provider.cursor!.seq).toBe(2);
+  });
+
+  it('flush() stores pending edits first, also while a push is under way', async () => {
+    const room = new Room();
+    const a = room.join();
+    await room.clock.advance(100);
+    a.provider.text.insert(0, '1');
+    await room.clock.advance(1_510); // the push has just started
+    a.provider.text.insert(0, '2');
+    const flushed = a.provider.flush();
+    await room.clock.advance(500);
+    expect(await flushed).toBe(true);
+    expect(a.provider.getStatus()).toMatchObject({ state: 'saved', unsaved: false });
+    expect(room.server.replay()).toBe('21seed');
+    expect(a.provider.cursor!.seq).toBe(room.server.open(null)!.seq);
+  });
+
+  it.each(['fail', 'reject'] as const)('flush() reports a store that would %s, and works later', async (mode) => {
+    const room = new Room();
+    const a = room.join();
+    await room.clock.advance(100);
+    a.provider.text.insert(0, 'x');
+    a.store.mode = mode;
+    const failed = a.provider.flush();
+    await room.clock.advance(200);
+    expect(await failed).toBe(false);
+    a.store.mode = 'ok';
+    const flushed = a.provider.flush();
+    await room.clock.advance(200);
+    expect(await flushed).toBe(true);
+    expect(room.server.replay()).toBe('xseed');
+  });
+
+  it('flush() reports a draft that has ended, with or without edits', async () => {
+    for (const edit of [true, false]) {
+      const room = new Room();
+      const a = room.join();
+      await room.clock.advance(100);
+      if (edit) a.provider.text.insert(0, 'x');
+      room.server.reset(createSeed('new'));
+      const flushed = a.provider.flush();
+      await room.clock.advance(200);
+      expect(await flushed).toBe(false);
+      expect(a.provider.getStatus().state).toBe('stale');
+    }
+  });
+
+  it('the text always contains the log up to the cursor', async () => {
+    await fc.assert(
+      fc.asyncProperty(
+        fc.integer(),
+        fc.array(fc.tuple(fc.nat(2), fc.integer({ min: 0, max: 1_800 })), { minLength: 5, maxLength: 25 }),
+        async (seed, steps) => {
+          const room = new Room({ seed, drop: 0.4, reorder: 0.3, failRate: 0.2 });
+          const clients = [room.join(), room.join(), room.join()];
+          await room.clock.advance(5_000);
+          for (const [index, [who, pause]] of steps.entries()) {
+            // Only insertions of unique words, so that containing them can be checked.
+            clients[who].provider.text.insert(0, `<${index}>`);
+            await room.clock.advance(pause);
+            for (const client of clients) {
+              const words = upTo(room, client.provider.cursor!.seq).match(/<\d+>/g) ?? [];
+              words.forEach((word) => expect(textOf(client)).toContain(word));
+            }
+          }
+        }
+      ),
+      { numRuns: 25 }
+    );
+  });
+});
+
+describe('message rate', () => {
+  it('stays near 80 deliveries a second however many people type at once', () => {
+    expect(messageInterval(1, 80)).toBe(80);
+    expect(messageInterval(2, 80)).toBe(80);
+    for (const clients of [3, 4, 5, 8]) {
+      const perSecond = ((1_000 / messageInterval(clients, 80)) * clients) * clients;
+      expect(perSecond).toBeLessThanOrEqual(80);
+    }
+    expect(messageInterval(50, 80)).toBe(1_000);
+  });
 });

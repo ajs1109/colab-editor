@@ -22,7 +22,7 @@ import {
   isValidUpdate,
   snapshotCovers,
 } from './protocol';
-import { type CollabStore, StaleGenerationError, type StoreState, StoreRejectedError } from './store';
+import { type CollabStore, StaleGenerationError, type StoreCursor, type StoreState, StoreRejectedError } from './store';
 import { TEXT_NAME, createSeed } from './text';
 import type { CollabTransport } from './transport';
 
@@ -45,6 +45,16 @@ export const COLLAB_TIMING = {
   syncReplyJitter: 150,
   compactJitter: 5_000,
 } as const;
+
+/**
+ * Time between messages from one client in a room of `clients`. Supabase counts a message once
+ * per receiver, against one limit for the whole project (100 a second on the free plan). With
+ * everybody typing at once, a room sends clients² messages per interval, so the interval grows
+ * the same way and the room stays near 80 a second. Two or three people notice nothing.
+ */
+export function messageInterval(clients: number, fastest: number): number {
+  return Math.min(1_000, Math.max(fastest, 12.5 * clients * clients));
+}
 
 const MAX_PEERS = 100;
 const MAX_PENDING_REPLIES = 20;
@@ -135,9 +145,11 @@ export class CollabProvider {
   private peerBatch: Uint8Array[] = [];
 
   private pushing = false;
+  private pushInFlight: Promise<void> = Promise.resolve();
   private pushAgain = false;
   private pushFailures = 0;
   private pulling = false;
+  private pullInFlight: Promise<void> = Promise.resolve();
   private pullAgain = false;
   private pullFailures = 0;
   private compacting = false;
@@ -198,6 +210,24 @@ export class CollabProvider {
     return this.phase === 'ready';
   }
 
+  /**
+   * Where the doc is in the store's log: it contains every entry up to `seq`, and possibly more.
+   * Read it in the same tick as the text to say how much of the draft a commit saves. Null
+   * until loaded and once stale.
+   */
+  get cursor(): StoreCursor | null {
+    return this.phase === 'ready' ? { generation: this.generation!, seq: this.seq } : null;
+  }
+
+  /** User ids of the signed-in people connected to the file, as they claim them. */
+  get viewers(): readonly string[] {
+    return this.transport.viewers ?? [];
+  }
+
+  onViewers(callback: () => void): () => void {
+    return this.transport.onViewers?.(callback) ?? (() => {});
+  }
+
   on<K extends keyof ProviderEvents>(event: K, callback: (value: ProviderEvents[K]) => void): () => void {
     this.listeners[event].add(callback);
     return () => void this.listeners[event].delete(callback);
@@ -215,6 +245,28 @@ export class CollabProvider {
   /** Look in the store now, e.g. after hearing that someone committed. */
   checkStore() {
     this.schedulePull(0);
+  }
+
+  /**
+   * Stores all edits now and then catches up with the store, so that `cursor` covers the whole
+   * doc unless someone is typing at this moment. False if that failed; `getStatus()` says why,
+   * and its state is `stale` if the draft has ended.
+   */
+  async flush(): Promise<boolean> {
+    if (this.phase !== 'ready') return false;
+    this.refused = { push: null, pull: null };
+    this.flushToPeers();
+    // Bounded, because more edits may arrive all the time. Whatever is still queued after
+    // that isn't covered by the cursor and just stays an uncommitted edit.
+    for (let round = 0; round < 5 && this.queue.length; round++) {
+      await this.push();
+      if (this.isOver || this.refused.push || this.pushFailures > 0) return false;
+    }
+    // A pull that is already under way may have been answered before our push.
+    while (this.pulling) await this.pullInFlight;
+    await this.pull();
+    // The pull can have found that the draft ended.
+    return this.isReady && !this.refused.pull && this.pullFailures === 0;
   }
 
   /**
@@ -363,7 +415,7 @@ export class CollabProvider {
     }
     if (local) {
       this.peerBatch.push(update);
-      this.schedule('peers', COLLAB_TIMING.peerBatch, () => this.flushToPeers());
+      this.schedule('peers', this.interval(COLLAB_TIMING.peerBatch), () => this.flushToPeers());
       this.schedulePush(COLLAB_TIMING.storeBatch);
       this.updateStatus();
     } else {
@@ -371,6 +423,11 @@ export class CollabProvider {
       // already have built on it, and the log would be unreadable without it.
       this.schedulePush(this.rescueDelay());
     }
+  }
+
+  private interval(fastest: number) {
+    // Editors announce themselves with awareness, readers only through the transport.
+    return messageInterval(Math.max(this.awareness.states.size, this.viewers.length), fastest);
   }
 
   private flushToPeers() {
@@ -412,8 +469,14 @@ export class CollabProvider {
     else void this.push();
   }
 
-  private async push() {
-    if (this.phase !== 'ready' || this.pushing || this.refused.push) return;
+  /** Resolves when the push is over, whether it worked or not. Joins a push in progress. */
+  private push(): Promise<void> {
+    if (!this.pushing) this.pushInFlight = this.runPush();
+    return this.pushInFlight;
+  }
+
+  private async runPush() {
+    if (this.phase !== 'ready' || this.refused.push) return;
     this.cancel('push');
     if (!this.queue.length) {
       // A peer stored it for us. Leave the failed state, or nothing would be pushed again.
@@ -514,12 +577,14 @@ export class CollabProvider {
     this.schedulePull(Math.max(50 + this.random() * 250, wait), wanted);
   }
 
-  private async pull() {
+  private pull(): Promise<void> {
+    if (this.pulling) this.pullAgain = true;
+    else this.pullInFlight = this.runPull();
+    return this.pullInFlight;
+  }
+
+  private async runPull() {
     if (this.isOver || this.refused.pull) return;
-    if (this.pulling) {
-      this.pullAgain = true;
-      return;
-    }
     this.pulling = true;
     this.lastPullAt = this.clock.now();
     try {
@@ -699,7 +764,7 @@ export class CollabProvider {
   }
 
   private scheduleAwareness() {
-    const wait = this.awarenessSentAt + COLLAB_TIMING.awareness - this.clock.now();
+    const wait = this.awarenessSentAt + this.interval(COLLAB_TIMING.awareness) - this.clock.now();
     this.schedule('awareness', Math.max(0, wait), () => this.sendAwareness());
   }
 

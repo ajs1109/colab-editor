@@ -1,6 +1,12 @@
+export * from './file-session';
+export * from './file-version';
 export * from './monaco-binding';
 export * from './peers';
 export * from './provider';
+export * from './repo-watcher';
+export * from './session-status';
 export * from './store';
+export * from './supabase-store';
+export * from './supabase-transport';
 export * from './transport';
 export { normalizeText } from './text';
