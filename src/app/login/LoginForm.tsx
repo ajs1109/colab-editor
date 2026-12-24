@@ -19,9 +19,9 @@ import { auth } from '@/utils/auth';
 import { useToast } from '@/components/ui/use-toast';
 import { getAuthError } from '@/utils/auth-errors';
 import { OAuthSignIn } from '@/components/auth/OAuthSignIn';
-import { safeRedirectPath } from '@/lib/utils';
+import { withNext } from '@/app/auth/flow';
 
-export function LoginForm() {
+export function LoginForm({ next }: { next: string }) {
   const [isLoading, setIsLoading] = useState(false);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -32,12 +32,10 @@ export function LoginForm() {
     e.preventDefault();
     try {
       setIsLoading(true);
-      await auth.signIn(email, password);
-      const next = new URLSearchParams(window.location.search).get('next');
-      router.push(safeRedirectPath(next));
+      const { redirectTo } = await auth.signIn(email, password, next);
+      router.push(redirectTo);
       router.refresh();
     } catch (error) {
-      console.error('Auth error:', error);
       const { message } = getAuthError(error);
       toast({
         variant: 'destructive',
@@ -60,7 +58,10 @@ export function LoginForm() {
         <CardContent className="grid gap-4">
           <div>
             Don&apos;t have an account?{' '}
-            <Link href="/create-account" className="text-blue-500">
+            <Link
+              href={withNext('/create-account', next)}
+              className="text-blue-500"
+            >
               Create account
             </Link>
           </div>

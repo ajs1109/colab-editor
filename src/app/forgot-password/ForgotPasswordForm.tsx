@@ -29,10 +29,13 @@ export function ForgotPasswordForm() {
     e.preventDefault();
     try {
       setIsLoading(true);
-      const response = await auth.resetPasswordRequest(email);
+      await auth.resetPasswordRequest(email);
       toast({
         title: 'Check your email',
-        description: response.message,
+        // Same message whether or not the address has an account.
+        description:
+          'If an account exists for this address, we sent it a reset link. If nothing arrives in a few minutes, try again.',
+        duration: 10000,
       });
       router.push('/login');
     } catch (error) {
