@@ -2,8 +2,9 @@
 //
 // Supports only what our server code uses: from(table) with select / insert / delete,
 // eq / in filters, order, range, single / maybeSingle, and awaiting the builder.
-// rpc() has simple versions of the functions in 0004_rpcs.sql that repo-files.ts calls.
-// They skip permissions, limits and path rules, which supabase/tests/2x_* cover.
+// rpc() has simple versions of the functions in 0004 and 0007 that repo-files.ts calls.
+// They skip permissions, limits, path rules and live drafts (p_docs, p_force), which
+// supabase/tests/2x_* and 4x_* cover.
 //
 // It is intentionally loose (rows are plain objects); the code under test is what
 // gets type-checked.

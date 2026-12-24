@@ -612,3 +612,22 @@ describe('destroy', () => {
     expect(listPeers(b.provider.awareness)).toHaveLength(2);
   });
 });
+
+it('saves again after a peer stored the edit that this client failed to store for them', async () => {
+  const room = new Room({ seed: 3 });
+  const a = room.join({ initialText: 'ab' });
+  const b = room.join({ initialText: 'xy' });
+  await room.clock.advance(2000);
+  a.store.mode = b.store.mode = 'fail';
+  a.provider.text.insert(0, '1');
+  // b tries to store a's edit, and fails.
+  while (!b.store.calls.some((call) => call.method === 'push')) await room.clock.advance(100);
+  await room.clock.advance(200);
+  a.store.mode = b.store.mode = 'ok';
+  a.provider.retry(); // a stores it first and says so
+  await room.clock.advance(5000);
+  b.provider.text.insert(0, '2');
+  await room.clock.advance(5000);
+  expect(b.provider.getStatus()).toMatchObject({ state: 'saved', unsaved: false });
+  expect(room.server.replay()).toBe(textOf(b));
+});

@@ -14,7 +14,6 @@ const { authApi, usersQuery, from } = vi.hoisted(() => {
     },
   };
 });
-// useAccessStore creates its own client on import.
 vi.mock('../lib/apiClient', () => ({ supabase: { auth: authApi, from }, createClient: () => ({}) }));
 
 import { auth } from './auth';

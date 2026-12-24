@@ -1,5 +1,10 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { normalizeUsername, saveUsername, usernameAvailabilityError, usernameFormatError } from './username';
+import { describe, expect, it } from 'vitest';
+import {
+  normalizeUsername,
+  usernameAvailabilityError,
+  usernameDatabaseError,
+  usernameFormatError,
+} from './username';
 
 describe('usernameFormatError', () => {
   it.each(['abc', 'a_b-9', 'a'.repeat(20), normalizeUsername('  Alice ')])('accepts %j', (name) =>
@@ -12,64 +17,38 @@ describe('usernameFormatError', () => {
 
 describe('usernameAvailabilityError', () => {
   const client = (tables: Record<string, unknown>) =>
-    ({ from: (t: string) => ({ select: () => ({ eq: () => ({ limit: async () => tables[t] }) }) }) }) as any;
+    ({
+      from: (t: string) => ({ select: () => ({ eq: () => ({ limit: async () => tables[t] }) }) }),
+      rpc: async (name: string) => tables[name],
+    }) as any;
   const none = { data: [], error: null };
+  const no = { data: false, error: null };
   const broken = { data: null, error: { message: 'x' } };
 
-  it('tells free, taken, reserved and unknown apart', async () => {
-    const check = (users: unknown, reserved_names: unknown) =>
-      usernameAvailabilityError(client({ users, reserved_names }), 'ann');
+  it('tells free, taken, reserved, on hold and unknown apart', async () => {
+    const check = (users: unknown, reserved_names: unknown, username_on_hold: unknown = no) =>
+      usernameAvailabilityError(client({ users, reserved_names, username_on_hold }), 'ann');
     expect(await check(none, none)).toBeNull();
     expect(await check({ data: [{ id: 'u' }], error: null }, broken)).toMatch(/taken/);
     expect(await check(none, { data: [{ name: 'ann' }], error: null })).toMatch(/reserved/);
+    expect(await check(none, none, { data: true, error: null })).toMatch(/recently/);
     expect(await check(none, broken)).toBeUndefined();
     expect(await check(broken, none)).toBeUndefined();
+    expect(await check(none, none, broken)).toBeUndefined();
   });
 });
 
-describe('saveUsername', () => {
-  const update = vi.fn();
-  const eq = vi.fn();
-  const client = (result: unknown, user: unknown = { id: 'u' }) => {
-    const query = { update, eq, select: async () => result };
-    update.mockReturnValue(query);
-    eq.mockReturnValue(query);
-    return { auth: { getUser: async () => ({ data: { user } }) }, from: () => query } as any;
-  };
-  beforeEach(() => {
-    vi.spyOn(console, 'error').mockImplementation(() => {});
-  });
-  afterEach(() => {
-    vi.restoreAllMocks();
-    update.mockReset();
-    eq.mockReset();
-  });
-
-  it('updates only the own row and only columns users may change', async () => {
-    expect(await saveUsername(client({ data: [{ id: 'u' }], error: null }), 'ann')).toEqual({ status: 'saved' });
-    expect(update).toHaveBeenCalledWith({ name: 'ann', updated_at: expect.any(String) });
-    expect(eq).toHaveBeenCalledWith('id', 'u');
-  });
-
+describe('usernameDatabaseError', () => {
   it.each([
-    ['23505', /taken/],
-    ['PT409', /reserved/],
-    ['PT400', /not valid/],
-    ['XX000', /try again/],
-  ])('explains error %s', async (code, message) => {
-    expect(await saveUsername(client({ data: null, error: { code } }), 'ann')).toEqual({
-      status: 'error',
-      message: expect.stringMatching(message),
-    });
+    ['23505', 'duplicate key', 409, /taken/],
+    ['PT409', 'username is reserved', 409, /reserved/],
+    ['PT409', 'username was given up recently and is on hold', 409, /recently/],
+    ['PT400', 'username must be', 400, /not valid/],
+  ])('explains %s %s', (code, message, status, text) => {
+    expect(usernameDatabaseError({ code, message })).toEqual({ status, error: expect.stringMatching(text) });
   });
-
-  it('does not report success when no row was updated', async () => {
-    expect(await saveUsername(client({ data: [], error: null }), 'ann')).toMatchObject({ status: 'error' });
-  });
-
-  it('stops before saving when signed out or badly formatted', async () => {
-    expect(await saveUsername(client({}, null), 'ann')).toEqual({ status: 'signed-out' });
-    expect(await saveUsername(client({}), 'No Good')).toMatchObject({ status: 'error' });
-    expect(update).not.toHaveBeenCalled();
+  it('leaves other errors alone', () => {
+    expect(usernameDatabaseError({ code: '42501', message: 'permission denied' })).toBeNull();
+    expect(usernameDatabaseError({ message: 'x' })).toBeNull();
   });
 });

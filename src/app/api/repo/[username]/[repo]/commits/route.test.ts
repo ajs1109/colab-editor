@@ -56,7 +56,7 @@ describe('POST /api/repo/[username]/[repo]/commits', () => {
     db.projects[0].head_commit_id = OTHER;
     expect(await post({ message: 'm', changes, baseCommitId: C0 })).toEqual({
       status: 409,
-      json: { error: expect.stringContaining('has changed') },
+      json: { error: expect.stringContaining('has changed'), code: 'stale_parent' },
     });
     expect(db.commits).toHaveLength(2);
   });
@@ -80,6 +80,22 @@ describe('POST /api/repo/[username]/[repo]/commits', () => {
     ['base that is not an id', { message: 'm', changes, baseCommitId: 'x' }],
     ['base null', { message: 'm', changes, baseCommitId: null }],
     ['no changes', { message: 'm', changes: [] }],
+    ['force not a boolean', { message: 'm', changes, force: 'yes' }],
+    ['docs not a list', { message: 'm', changes, docs: {} }],
+    ...[
+      null,
+      { path: 'a', generation: 1 },
+      { path: 'a', generation: 0, seq: 1 },
+      { path: 'a', generation: 2 ** 31, seq: 1 },
+      { path: 'a', generation: 1, seq: -1 },
+      { path: 'a', generation: 1, seq: 1.5 },
+      { path: 'a', generation: 1, seq: '1' },
+      { generation: 1, seq: 1 },
+    ].map((doc): [string, unknown] => [`draft ${JSON.stringify(doc)}`, { message: 'm', changes, docs: [doc] }]),
+    ['a draft listed twice', { message: 'm', changes, docs: ['a', '/a'].map((path) => ({ path, generation: 1, seq: 1 })) }],
+    ['too many drafts', {
+      message: 'm', changes, docs: Array.from({ length: 501 }, (_, i) => ({ path: `f${i}`, generation: 1, seq: 1 })),
+    }],
   ])('answers 400: %s', async (_label, body) => {
     const res = await post(body);
     expect(res).toEqual({ status: 400, json: { error: expect.any(String) } });
@@ -93,6 +109,23 @@ describe('POST /api/repo/[username]/[repo]/commits', () => {
     const res = await post({ message: 'm', changes: [{ action: 'create', type: 'file', path, content }] });
     expect(res.status).toBe(status);
     expect(db.commits).toHaveLength(1);
+  });
+
+  it('passes the live drafts on and reports conflicts with them', async () => {
+    const rpc = vi.spyOn(client, 'rpc');
+    const docs = [{ path: 'a.txt', generation: 3, seq: 0 }];
+    expect((await post({ message: 'm', changes, docs, force: true })).status).toBe(200);
+    expect(rpc).toHaveBeenCalledWith('create_commit', expect.objectContaining({ p_docs: docs, p_force: true }));
+
+    const realRpc = client.rpc;
+    client.rpc = (name: string, ...rest: any[]) =>
+      name === 'create_commit'
+        ? Promise.resolve({ data: null, error: { code: 'PT409', message: 'file has unsaved live edits', details: '["b.txt"]' } })
+        : realRpc(name, ...rest);
+    expect(await post({ message: 'm', changes: [{ ...changes[0], path: 'b.txt' }] })).toEqual({
+      status: 409,
+      json: { error: expect.any(String), code: 'live_edits', paths: ['b.txt'] },
+    });
   });
 
   it('passes on errors the database raises on purpose and hides all others', async () => {

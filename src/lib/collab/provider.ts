@@ -415,7 +415,12 @@ export class CollabProvider {
   private async push() {
     if (this.phase !== 'ready' || this.pushing || this.refused.push) return;
     this.cancel('push');
-    if (!this.queue.length) return;
+    if (!this.queue.length) {
+      // A peer stored it for us. Leave the failed state, or nothing would be pushed again.
+      this.pushFailures = 0;
+      this.updateStatus();
+      return;
+    }
 
     // Peers' edits go along with ours: ours may depend on them. The queue is in the order the
     // edits were applied, so any prefix of it can be replayed on its own.

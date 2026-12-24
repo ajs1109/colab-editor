@@ -1,15 +1,13 @@
-import { notFound } from 'next/navigation';
-import { getPublicProfile } from '@/server/users';
-import { ProfileView } from './ProfileView';
+import { notFound, redirect } from 'next/navigation';
+import { getUsername } from '@/server/users';
 
-export default async function ProfileViewingPage({
+// Older links to a profile have the account's id.
+export default async function ProfileByIdPage({
   params,
 }: {
   params: Promise<{ profileId: string }>;
 }) {
-  const { profileId } = await params;
-  const found = await getPublicProfile(profileId);
-  if (!found) notFound();
-
-  return <ProfileView user={found.profile} isOwnProfile={found.isOwnProfile} />;
+  const username = await getUsername((await params).profileId);
+  if (!username) notFound();
+  redirect(`/u/${encodeURIComponent(username)}`);
 }

@@ -4,7 +4,7 @@ import 'server-only';
 
 import { createClient } from '@/utils/supabase/server';
 import { PUBLIC_USER_COLUMNS, type IUser, type PublicUser } from '@/types/user';
-import { isUuid } from './access';
+import { currentUsername, isUuid } from './access';
 
 /** The signed-in user's profile and email. Null if signed out or without a profile row. */
 export async function getMyProfile(): Promise<IUser | null> {
@@ -23,20 +23,32 @@ export async function getMyProfile(): Promise<IUser | null> {
   return data && { ...(data as unknown as PublicUser), email: user.email ?? '' };
 }
 
-/** Anyone's public profile. Null if there is none, or no username was chosen yet. */
-export async function getPublicProfile(
-  id: string
-): Promise<{ profile: PublicUser; isOwnProfile: boolean } | null> {
-  if (!isUuid(id)) return null;
+export type ProfileLookup =
+  | { status: 'found'; profile: PublicUser; isOwnProfile: boolean }
+  | { status: 'renamed'; username: string }
+  | { status: 'missing' };
 
+/** Anyone's public profile by username. An old name gives the present one. */
+export async function getPublicProfile(username: string): Promise<ProfileLookup> {
   const supabase = await createClient();
   const [{ data, error }, { data: auth }] = await Promise.all([
-    supabase.from('users').select(PUBLIC_USER_COLUMNS).eq('id', id).maybeSingle(),
+    supabase.from('users').select(PUBLIC_USER_COLUMNS).eq('name', username.toLowerCase()).maybeSingle(),
     supabase.auth.getUser(),
   ]);
   if (error) throw error;
-  if (!data) return null;
+  if (data) {
+    const profile = data as unknown as PublicUser;
+    return { status: 'found', profile, isOwnProfile: auth.user?.id === profile.id };
+  }
+  const current = await currentUsername(supabase, username);
+  return current ? { status: 'renamed', username: current } : { status: 'missing' };
+}
 
-  const profile = data as unknown as PublicUser;
-  return profile.name ? { profile, isOwnProfile: auth.user?.id === profile.id } : null;
+/** The username of an account, or null if there is none or none was chosen yet. */
+export async function getUsername(id: string): Promise<string | null> {
+  if (!isUuid(id)) return null;
+  const supabase = await createClient();
+  const { data, error } = await supabase.from('users').select('name').eq('id', id).maybeSingle();
+  if (error) throw error;
+  return data?.name || null;
 }
