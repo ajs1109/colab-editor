@@ -87,7 +87,7 @@ describe('diffTexts', () => {
       expect(runs.reduce((n, run) => n + (run.type === 'add' ? 0 : run.count), 0)).toBe(size);
       expect(runs.reduce((n, run) => n + (run.type === 'del' ? 0 : run.count), 0)).toBe(size);
     }
-  }, 20_000);
+  });
 });
 
 describe('toSections', () => {
