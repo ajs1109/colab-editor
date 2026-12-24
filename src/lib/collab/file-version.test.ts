@@ -7,21 +7,30 @@ const refused = (code?: 'stale_parent' | 'live_edits' | 'stale_generation', path
   new CommitError('refused', 409, code, paths);
 
 describe('text and content', () => {
-  it.each(['', 'a\nb', '\uFEFFa\r\nb\r\n', 'a\r\nb\r\n', '\uFEFF'])('%j survives a round trip', (content) => {
-    const { text, style } = toFileVersion(content, null, 'c');
-    expect(text).not.toMatch(/[\r\uFEFF]/);
-    expect(toFileContent(text, style)).toBe(content);
+  it.each(['', 'a\nb', '\uFEFFa\r\nb\r\n', 'a\r\nb\r\n', '\uFEFF', 'a\r\nb\nc\rd', '\r\n\n\n\r\n'])('%j survives a round trip', (content) => {
+    const base = toFileVersion(content, null, 'c');
+    expect(base.text).not.toMatch(/[\r\uFEFF]/);
+    expect(toFileContent(base.text, base)).toBe(content);
   });
 
-  it('gives mixed line endings the most common form', () => {
-    expect(toFileVersion('a\r\nb\r\nc\n', null, 'c').style.crlf).toBe(true);
-    expect(toFileVersion('a\r\nb\nc\n', null, 'c').style.crlf).toBe(false);
+  it('uses the most common line ending for new lines, and LF in a file without any', () => {
+    const edit = (content: string, text: string) => toFileContent(text, toFileVersion(content, null, 'c'));
+    expect(edit('a\r\nb', 'a\nb\nc')).toBe('a\r\nb\r\nc');
+    expect(edit('a', 'a\nb')).toBe('a\nb');
+    expect(edit('', 'a\nb')).toBe('a\nb');
   });
 
-  it('hashes what is committed, not the shared text', () => {
+  it('keeps mixed line endings wherever a line is unchanged', () => {
+    const base = toFileVersion('a\r\nb\nc\r\nd\ne\r\nf\n', null, 'c');
+    expect(toFileContent('a\nb\nNEW\nd\ne\nf\n', base)).toBe('a\r\nb\nNEW\nd\ne\r\nf\n');
+    expect(toFileContent('0\nb\nc\nd\n1\nf\n', base)).toMatch(/b\nc\r\nd\n1/);
+    expect(toFileContent('', base)).toBe('');
+  });
+
+  it('hashes what is committed', () => {
     const bytes = 'b5bb9d8014a0f9b1d61e21e796d78dccdf1352f23cd32812f4850b878ae4944c'; // sha256 of "foo\n"
-    expect(committedVersion('c', 'foo\n', { bom: false, crlf: false }).blobSha).toBe(bytes);
-    expect(committedVersion('c', 'foo\n', { bom: false, crlf: true }).blobSha).not.toBe(bytes);
+    expect(committedVersion('c', 'foo\n').blobSha).toBe(bytes);
+    expect(committedVersion('c', 'foo\r\n').blobSha).not.toBe(bytes);
   });
 
   it('counts the limit in bytes', () => {

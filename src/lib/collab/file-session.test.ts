@@ -250,6 +250,28 @@ describe('editing', () => {
   });
 });
 
+it('names the others whose edits are in a commit', async () => {
+  const repo = new FakeRepo();
+  const loadEditors = async () => [{ id: 'bob', name: 'bob', avatar: null }, { id: 'ada', name: 'ada', avatar: null }];
+  const a = repo.open('ada', { loadEditors });
+  await repo.clock.advance(1_000);
+  a.type('A');
+  await repo.settle(a.session.commit('Fix it'));
+  expect(repo.messages).toEqual(['Fix it\n\nCo-authored-by: bob']);
+});
+
+it('keeps the line endings of the lines that nobody touched', async () => {
+  const repo = new FakeRepo('one\r\ntwo\nthree\r\n');
+  const a = repo.open('ada');
+  await repo.clock.advance(1_000);
+  a.type('new\n', 4);
+  await repo.settle(a.session.commit('1'));
+  expect(repo.content).toBe('one\r\nnew\r\ntwo\nthree\r\n');
+  a.type('x', 8);
+  await repo.settle(a.session.commit('2'));
+  expect(repo.content).toBe('one\r\nnew\r\nxtwo\r\nthree\r\n');
+});
+
 describe('a commit from elsewhere', () => {
   it('replaces an unchanged file without asking', async () => {
     const repo = new FakeRepo();
@@ -292,6 +314,19 @@ describe('a commit from elsewhere', () => {
     expect(a.view()).toMatchObject({ conflict: null, changed: false });
     expect(a.text()).toBe('theirs\n');
     expect(repo.content).toBe('theirs\n');
+  });
+
+  it('that is announced before the refusal is understood does too', async () => {
+    const repo = new FakeRepo();
+    const slow = () => new Promise<void>((resolve) => void repo.clock.setTimeout(resolve, 400));
+    const a = repo.open('ada', { loadFile: () => slow().then(() => repo.version()) });
+    await repo.clock.advance(1_000);
+    a.type('mine ');
+    repo.beforeCommit = () => repo.commitElsewhere('theirs\n');
+    const outcome = a.session.commit('A');
+    await repo.clock.advance(3_000);
+    expect(await outcome).toBe('conflict');
+    expect(a.view()).toMatchObject({ commitError: null, conflict: { yours: 'mine one\ntwo\n', cause: 'commit' } });
   });
 
   it('is announced: edits are offered back as an uncommitted change', async () => {

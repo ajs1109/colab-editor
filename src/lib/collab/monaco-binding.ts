@@ -394,7 +394,9 @@ export class MonacoBinding {
   private renderPeers() {
     if (!this.awareness) return;
     const decorations: Monaco.editor.IModelDeltaDecoration[] = [];
-    const css: string[] = [];
+    // The name covers the line above, so it goes away until the cursor moves again: Monaco then
+    // makes a new element, which starts the animation over.
+    const css = ['@keyframes collab-name { 90% { opacity: 1; } 100% { opacity: 0; } }'];
     this.awareness.getStates().forEach((value, clientId) => {
       if (clientId === this.awareness!.clientID) return;
       const peer = parsePeerState(value);
@@ -474,5 +476,7 @@ function peerCss(clientId: number, userId: string, name: string) {
   content: ${cssString(name)}; position: absolute; transform: translateY(-100%);
   background: ${color}; color: #0a0a0f; font-size: 10px; font-weight: 600;
   padding: 0 4px; border-radius: 3px 3px 3px 0; white-space: nowrap; pointer-events: none;
-}`;
+  animation: collab-name 4s forwards;
+}
+.collab-cursor-${clientId}:hover::after { animation: none; }`;
 }

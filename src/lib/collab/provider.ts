@@ -323,6 +323,15 @@ export class CollabProvider {
         if (status === 'connected') this.goLive();
       })
     );
+    let viewers = this.viewers;
+    this.cleanups.push(
+      this.onViewers(() => {
+        // Readers can't ask for the cursors, which are otherwise only sent when they move.
+        const hasNew = this.viewers.some((id) => !viewers.includes(id));
+        viewers = this.viewers;
+        if (hasNew && this.canWrite && this.phase === 'ready') this.renewAwareness();
+      })
+    );
 
     const page = this.page;
     if (!page) return;

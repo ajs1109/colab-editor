@@ -729,7 +729,8 @@ describe('saying what a commit contains', () => {
         async (seed, steps) => {
           const room = new Room({ seed, drop: 0.4, reorder: 0.3, failRate: 0.2 });
           const clients = [room.join(), room.join(), room.join()];
-          await room.clock.advance(5_000);
+          // With failures, loading can take any number of attempts.
+          while (!clients.every(({ provider }) => provider.isReady)) await room.clock.advance(1_000);
           for (const [index, [who, pause]] of steps.entries()) {
             // Only insertions of unique words, so that containing them can be checked.
             clients[who].provider.text.insert(0, `<${index}>`);

@@ -148,6 +148,10 @@ export class FileSession {
 
   // ---- Public API ----
 
+  get path() {
+    return this.options.path;
+  }
+
   getView = (): FileSessionView => this.view;
 
   subscribe = (callback: () => void): (() => void) => {
@@ -297,7 +301,8 @@ export class FileSession {
     const text = this.provider!.text.toString();
     if (this.lost && this.lost.yours !== text) this.conflicts = [...this.conflicts, this.lost];
     this.lost = null;
-    this.handleText();
+    this.publish();
+    if (this.changed) this.loadEditorsSoon(0);
   }
 
   private handleStatus() {
@@ -414,15 +419,18 @@ export class FileSession {
   }
 
   private async runCommit(message: string): Promise<CommitOutcome> {
+    const editors = await this.options.loadEditors().catch(() => this.changedBy);
+    const signed = withCoAuthors(message, editors.filter(({ id }) => id !== this.options.userId));
     let upstream: FileVersion | null = null;
     for (let attempt = 0; attempt < MAX_COMMIT_ATTEMPTS; attempt++) {
       const { provider } = this;
+      // handleStale() has kept the text and offers it when the new draft is there.
+      if (provider?.getStatus().state === 'stale') return 'conflict';
       if (this.destroyed || !provider?.isReady || this.lock) {
         return this.failCommit('This file isn’t open for editing.');
       }
       if (!(await provider.flush())) {
         const { state, error } = provider.getStatus();
-        // handleStale() has kept the text and offers it when the new draft is there.
         if (state === 'stale') return 'conflict';
         return this.failCommit(`Your latest edits couldn’t be stored: ${error?.message ?? 'the connection was lost'}`);
       }
@@ -432,15 +440,15 @@ export class FileSession {
       const text = provider.text.toString();
       const cursor = provider.cursor!;
       if (text === this.base.text) return 'unchanged';
-      const { style, commitId: baseCommitId } = this.base;
+      const content = toFileContent(text, this.base);
       try {
         const commitId = await this.options.commit({
-          message,
-          content: toFileContent(text, style),
-          baseCommitId,
+          message: signed,
+          content,
+          baseCommitId: this.base.commitId,
           docs: [{ path: this.options.path, ...cursor }],
         });
-        this.setBase(committedVersion(commitId, text, style));
+        this.setBase(committedVersion(commitId, content));
         return 'committed';
       } catch (error) {
         const plan = await this.plan(error, attempt);
@@ -484,7 +492,7 @@ export class FileSession {
   }
 
   /** Edits reach the database after a moment, so there is no hurry. */
-  private loadEditorsSoon() {
+  private loadEditorsSoon(delay = this.changedBy.length ? 10_000 : 2_500) {
     if (this.editorsTimer !== null || this.destroyed) return;
     this.editorsTimer = this.clock.setTimeout(async () => {
       const editors = await this.options.loadEditors().catch(() => null);
@@ -492,7 +500,7 @@ export class FileSession {
       if (this.destroyed || !editors) return;
       this.changedBy = editors;
       this.publish();
-    }, this.changedBy.length ? 10_000 : 2_500);
+    }, delay);
   }
 
   private readPeople(awareness: Awareness) {
@@ -552,6 +560,12 @@ export class FileSession {
     this.view = next;
     this.listeners.forEach((callback) => callback());
   }
+}
+
+/** A commit has one committer, but may contain edits by several people. */
+export function withCoAuthors(message: string, others: Person[]): string {
+  const names = others.flatMap(({ name }) => (name ? [`Co-authored-by: ${name}`] : []));
+  return names.length ? `${message}\n\n${names.join('\n')}` : message;
 }
 
 /** Runs on every keystroke, hence the length first. */
