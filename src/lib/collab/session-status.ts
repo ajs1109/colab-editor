@@ -1,4 +1,5 @@
 import type { FileSessionView } from './file-session';
+import { StoreBusyError } from './store';
 
 export interface StatusText {
   tone: 'ok' | 'busy' | 'warning' | 'error' | 'quiet';
@@ -26,6 +27,9 @@ export function describeStatus({ status, lock, changed }: Pick<FileSessionView, 
   if (state === 'error') {
     const label = lock === 'read' || lock === 'opening' ? 'Can’t open the live draft' : 'Draft not saved';
     return { tone: 'error', label, detail: error?.message, canRetry: true };
+  }
+  if (state === 'offline' && error instanceof StoreBusyError) {
+    return { tone: 'warning', label: unsaved ? 'Draft not saved yet' : 'Waiting', detail: error.message, canRetry: true };
   }
   if (state === 'offline') {
     const detail = unsaved

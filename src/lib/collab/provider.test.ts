@@ -355,6 +355,44 @@ describe('resync between peers', () => {
 });
 
 describe('readers', () => {
+  it('see the cursor of whoever starts the draft, although it moved before they had loaded it', async () => {
+    const room = new Room();
+    const transport = room.hub.connect();
+    transport.send = () => {}; // the database doesn't let readers send, so they can't ask
+    const reader = room.join({ canWrite: false, transport });
+    await room.clock.advance(100);
+    const writer = room.join();
+    const { awareness } = writer.provider;
+    const end = { type: null, tname: TEXT_NAME, item: null, assoc: 0 };
+    writer.provider.on('ready', () => awareness.setLocalStateField('selection', { anchor: end, head: end }));
+    await room.clock.advance(5_000);
+    expect(reader.provider.isReady).toBe(true);
+    expect(listPeers(reader.provider.awareness)).toHaveLength(2);
+    expect(reader.provider.awareness.getStates().get(awareness.clientID)?.selection).toBeTruthy();
+  });
+
+  it('get to see a resting cursor as soon as they are noticed', async () => {
+    const room = new Room();
+    const viewers: { list: string[]; tell: () => void } = { list: [], tell: () => {} };
+    const transport = Object.defineProperties(room.hub.connect(), {
+      viewers: { get: () => viewers.list },
+      onViewers: { value: (callback: () => void) => ((viewers.tell = callback), () => {}) },
+    });
+    const writer = room.join({ transport });
+    await room.clock.advance(3_000);
+    const sent = () => room.hub.sent.filter(({ event }) => event === 'awareness').length;
+    const before = sent();
+    viewers.list = ['reader'];
+    viewers.tell();
+    await room.clock.advance(300);
+    expect(sent()).toBe(before + 1);
+    viewers.list = [];
+    viewers.tell();
+    await room.clock.advance(300);
+    expect(sent()).toBe(before + 1);
+    expect(writer.provider.isReady).toBe(true);
+  });
+
   it('follow along but never seed, push or send document updates', async () => {
     const room = new Room();
     const reader = room.join({ canWrite: false });

@@ -167,6 +167,8 @@ export class CollabProvider {
   private readonly peerSeenAt = new Map<number, number>();
   private awarenessSentAt = -Infinity;
   private awarenessRenewedAt = 0;
+  /** Cursors that arrived before the draft was loaded. Nobody would send them again soon. */
+  private earlyAwareness: Uint8Array[] = [];
   private hiddenAwareness: Record<string, unknown> | null = null;
 
   private readonly timers = new Map<string, { handle: unknown; at: number }>();
@@ -315,7 +317,14 @@ export class CollabProvider {
       awareness: (payload) => this.receiveAwareness(payload),
     };
     (Object.keys(handlers) as CollabEvent[]).forEach((event) => {
-      this.cleanups.push(this.transport.on(event, (bytes) => this.receive(bytes, handlers[event])));
+      this.cleanups.push(
+        this.transport.on(event, (bytes) => {
+          if (event === COLLAB_EVENTS.awareness && !this.isOver && !this.isReady) {
+            this.earlyAwareness = [...this.earlyAwareness, bytes].slice(-MAX_PEERS);
+          }
+          this.receive(bytes, handlers[event]);
+        })
+      );
     });
     this.cleanups.push(
       this.transport.onStatus((status) => {
@@ -655,6 +664,8 @@ export class CollabProvider {
       this.updateStatus();
       this.emit('ready', undefined);
       this.goLive();
+      this.earlyAwareness.forEach((bytes) => this.receive(bytes, (payload) => this.receiveAwareness(payload)));
+      this.earlyAwareness = [];
     }
     if (state.logLength > COMPACT_AFTER) void this.compact();
   }

@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { SeedOutdatedError, StaleGenerationError, StoreRejectedError } from './store';
+import { SeedOutdatedError, StaleGenerationError, StoreBusyError, StoreRejectedError } from './store';
 import { type AccessToken, SupabaseCollabStore, storeError, watchAccessToken } from './supabase-store';
 
 const answer = (status: number, body: unknown) => new Response(body === undefined ? null : JSON.stringify(body), { status });
@@ -164,6 +164,14 @@ describe('storeError', () => {
     [502, null],
   ])('%s is temporary', (status, body) => {
     expect(storeError(status, body)).not.toBeInstanceOf(StoreRejectedError);
+  });
+
+  it('shows what the database says about limits', () => {
+    const slow = 'You are sending live edits too fast. Try again in a minute.';
+    expect(storeError(429, { code: 'PT429', message: slow })).toEqual(new StoreBusyError(slow));
+    expect(storeError(429, null)).toEqual(new StoreBusyError('Too many requests. Try again in a minute.'));
+    const full = 'Too many files of this project have live edits. Commit some of them first.';
+    expect(storeError(413, { code: 'PT413', message: full })).toEqual(new StoreRejectedError(full));
   });
 
   it('passes a network failure on as it is', async () => {

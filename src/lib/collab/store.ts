@@ -55,6 +55,14 @@ export class StaleGenerationError extends Error {
   }
 }
 
+/** The store wants us to slow down. Retried like a lost connection, but not the same to users. */
+export class StoreBusyError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'StoreBusyError';
+  }
+}
+
 export type RejectionReason = 'signed_out' | 'forbidden' | 'closed' | 'missing' | 'too_large' | 'other';
 
 /** The store refused and will keep refusing (no permission, too large…). Not retried by itself. */

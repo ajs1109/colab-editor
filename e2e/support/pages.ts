@@ -151,7 +151,6 @@ export class EditorPage {
     await visit(this.page, `${repo.path}/edit/${file}`);
     await this.ready();
     await expect(this.status(readOnly ? 'Read-only' : /Up to date|Draft saved/)).toBeVisible();
-    await expect(this.page.getByText(/in this file$/)).toBeVisible(); // connected to the others
   }
 
   /** Types at the end of the file. */

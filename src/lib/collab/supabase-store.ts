@@ -7,6 +7,7 @@ import {
   SeedOutdatedError,
   StaleGenerationError,
   type StoreCursor,
+  StoreBusyError,
   StoreRejectedError,
   type StoreState,
 } from './store';
@@ -168,12 +169,15 @@ export function storeError(
   if (code === '42501') return rejected('forbidden');
   if (actual === 409 && message === 'stale generation') return new StaleGenerationError(Number(details) || null);
   if (actual === 409 && message === 'seed is out of date') return new SeedOutdatedError();
-  if (actual === 408 || actual === 425 || actual === 429 || actual >= 500) {
+  if (actual === 429) return new StoreBusyError(/^[A-Z]/.test(message) ? message : 'Too many requests. Try again in a minute.');
+  if (actual === 408 || actual === 425 || actual >= 500) {
     return new Error(message || `The server answered with status ${status}`);
   }
   if (actual === 401) return rejected('signed_out');
   if (actual === 403) return rejected(message === 'project is closed' ? 'closed' : 'forbidden');
   if (actual === 404 && code.startsWith('PT')) return rejected('missing');
+  // Limits on the space for drafts say what to do; the other message is about a single edit.
+  if (actual === 413 && message && message !== 'live edit is too large') return new StoreRejectedError(message);
   if (actual === 413) return rejected('too_large');
   return new StoreRejectedError(message || `The server answered with status ${status}`);
 }
