@@ -155,8 +155,9 @@ function parentPath(path: string) {
 // Count changed lines as a multiset difference. Cheaper than a full diff and
 // accurate enough for the +/- summary shown in the commit history.
 export function countLineChanges(oldContent: string, newContent: string) {
-  const oldLines = oldContent ? oldContent.split('\n') : [];
-  const newLines = newContent ? newContent.split('\n') : [];
+  // With their line breaks: a break at the end of the file doesn't start another line.
+  const oldLines = oldContent.match(/[^\n]*\n|[^\n]+/g) ?? [];
+  const newLines = newContent.match(/[^\n]*\n|[^\n]+/g) ?? [];
   const remaining = new Map<string, number>();
   for (const line of oldLines) remaining.set(line, (remaining.get(line) || 0) + 1);
 
