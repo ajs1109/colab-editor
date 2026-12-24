@@ -68,8 +68,8 @@ own_objects (version, tables, functions) as (
 ),
 
 -- Columns that the migrations and the app rely on but only create in an empty database.
--- keep_optional: they store null there. The exact type matters: the functions that list files
--- fail on varchar where they promise text, and only when they are called.
+-- keep_optional: they store null there. The exact type matters: a varchar(50) refuses
+-- longer names, which the app allows, and functions that promise text can fail on it when called.
 own_columns (tab, col, typ, keep_optional) as (
   values
     ('users', 'id', 'uuid', false), ('users', 'created_at', 'timestamp with time zone', false),

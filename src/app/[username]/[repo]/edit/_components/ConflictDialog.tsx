@@ -80,6 +80,10 @@ function Diff({ monaco, path, original, modified }: { monaco: typeof Monaco | nu
       originalAriaLabel: 'Latest version',
       modifiedAriaLabel: 'Your version',
     });
+    // The tooltips of all editors on the page belong to the one created last. With a diff editor
+    // they stop working when it is disposed, and then suggestions in the other editors fail too.
+    // A normal editor hands them to something that stays, even if it is disposed itself.
+    monaco.editor.create(document.createElement('div'), { model: null }).dispose();
     editor.setModel(next);
     setModels(next);
     return () => {

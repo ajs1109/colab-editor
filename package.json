@@ -17,7 +17,8 @@
     "typecheck": "tsc --noEmit",
     "stack": "node scripts/local-stack/start.mjs",
     "test:stack": "node scripts/local-stack/start.mjs -- node --test --test-force-exit scripts/local-stack/stack.test.mjs",
-    "test:e2e": "LOCAL_STACK_PORT=47311 node scripts/local-stack/start.mjs -- playwright test"
+    "test:upgrade": "node scripts/upgrade-test/run.mjs",
+    "test:e2e": "LOCAL_STACK_PORT=27311 node scripts/local-stack/start.mjs -- playwright test"
   },
   "dependencies": {
     "@hookform/resolvers": "^3.10.0",

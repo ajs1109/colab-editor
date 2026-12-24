@@ -7,14 +7,14 @@ import { defineConfig } from '@playwright/test';
 const stackUrl = process.env.LOCAL_STACK_URL;
 if (!stackUrl) {
   throw new Error(
-    'Start the tests with: LOCAL_STACK_PORT=47311 node scripts/local-stack/start.mjs -- npx playwright test'
+    'Start the tests with: LOCAL_STACK_PORT=27311 node scripts/local-stack/start.mjs -- npx playwright test'
   );
 }
 for (const url of [stackUrl, process.env.NEXT_PUBLIC_SUPABASE_URL ?? '']) {
   if (!url.startsWith('http://127.0.0.1:')) throw new Error(`Refusing to run tests against ${url || 'an unknown database'}`);
 }
 
-const appPort = Number(process.env.E2E_PORT) || 47310;
+const appPort = Number(process.env.E2E_PORT) || 27310;
 // "localhost", because Next.js turns 127.0.0.1 into that in every redirect.
 const appUrl = `http://localhost:${appPort}`;
 const start = `npx next start -H 127.0.0.1 -p ${appPort}`;

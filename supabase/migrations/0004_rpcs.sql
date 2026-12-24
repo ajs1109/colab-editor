@@ -358,7 +358,8 @@ begin
 
   -- Without any commit v_seq is null and the result is empty.
   return query
-    select t.id, t.path, t.name, t.type, t.size, t.extension, t.blob_sha
+    -- Older databases may have varchar here, which a function returning text refuses.
+    select t.id, t.path::text, t.name::text, t.type::text, t.size, t.extension::text, t.blob_sha
       from (select distinct on (f.path)
                    f.id, f.path, f.name, f.type, f.size, f.extension, f.blob_sha, f.is_deleted
               from public.file_tree f
@@ -391,7 +392,7 @@ begin
   end if;
 
   return query
-    select t.id, t.path, t.name, t.type, t.size, t.extension, t.blob_sha, b.content, v_commit
+    select t.id, t.path::text, t.name::text, t.type::text, t.size, t.extension::text, t.blob_sha, b.content, v_commit
       from (select f.*
               from public.file_tree f
              where f.project_id = p_project_id and f.path = p_path and f.commit_seq <= v_seq

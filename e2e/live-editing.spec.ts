@@ -208,7 +208,8 @@ test('a file deleted or a repository closed while it is open', async ({ openAs }
   await expect(editor.status('Repository closed, read-only')).toBeVisible();
   await expect(editor.commitButton()).toHaveCount(0);
   await setClosed(ada, repo, false);
-  await page.getByRole('button', { name: 'Retry' }).click();
+  // It also looks by itself once a minute, which on a slow machine can come first.
+  await page.getByRole('button', { name: 'Retry' }).or(editor.status('Draft saved')).first().click();
   await expect(editor.status('Draft saved')).toBeVisible();
 
   await deleteFile(ada, repo, FILE);

@@ -14,7 +14,7 @@ node scripts/local-stack/start.mjs -- npm run dev
 node scripts/local-stack/reset.mjs http://127.0.0.1:<port>
 
 # End-to-end tests; the stack's own tests
-LOCAL_STACK_PORT=47311 node scripts/local-stack/start.mjs -- npx playwright test
+LOCAL_STACK_PORT=27311 node scripts/local-stack/start.mjs -- npx playwright test
 node scripts/local-stack/start.mjs -- node --test --test-force-exit scripts/local-stack/stack.test.mjs
 ```
 

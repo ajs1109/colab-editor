@@ -84,4 +84,13 @@ select tests.expect_rows('delete from public.projects where id = ''00000000-0000
 select tests.logout();
 select tests.expect_rows('select 1 from public.blobs', 1);
 
+-- An older database may have varchar columns. The functions promise text and used to fail then.
+alter table public.file_tree alter column name type varchar(255), alter column type type varchar(10),
+  alter column extension type varchar(50);
+update public.projects set head_commit_id = '00000000-0000-0000-0000-0000000000c3' where id = '00000000-0000-0000-0000-0000000000b2';
+select tests.login_as('00000000-0000-0000-0000-0000000000a1');
+select tests.expect_rows($$ select f.* from public.files_at_commit('00000000-0000-0000-0000-0000000000b2') l,
+  public.file_at_commit('00000000-0000-0000-0000-0000000000b2', l.path) f $$, 1);
+select tests.logout();
+
 rollback;
