@@ -3,6 +3,7 @@
 import { Check, ChevronDown, ChevronLeft, ChevronRight, FolderTree, GitCommitHorizontal, Users } from 'lucide-react';
 import Link from 'next/link';
 import type { ReactNode } from 'react';
+import { UserAvatar } from '@/components/Avatar';
 import { Button } from '@/components/ui/button';
 import {
   DropdownMenu,
@@ -15,7 +16,7 @@ import type { CommitSummary } from '@/server/commits';
 import type { UserCard } from '@/server/projects';
 import { groupByDay, pageNumbers, splitMessage } from './history';
 import { commitHref, commitsHref, pathHref, type RepoRef, shortId } from './paths';
-import { PersonAvatar, PersonLink, profileHref } from './Person';
+import { PersonLink, profileHref } from './Person';
 import { RelativeTime, useHydrated } from './RelativeTime';
 
 interface CommitHistoryProps {
@@ -61,7 +62,7 @@ export default function CommitHistory({ repo, commits, total, page, pageCount, c
                   href={commitsHref(repo, { committer: person.name })}
                   selected={person.name === committer}
                 >
-                  <PersonAvatar person={person} className="mr-2 h-5 w-5" />
+                  <UserAvatar src={person.avatar} name={person.name} size={20} className="mr-2" />
                   <span className="truncate">{person.name}</span>
                 </FilterItem>
               ))}
@@ -169,7 +170,7 @@ function CommitRow({ repo, commit }: { repo: RepoRef; commit: CommitSummary }) {
   const { title, body } = splitMessage(commit.message);
   return (
     <li className="flex items-center gap-3 px-3 py-3 sm:px-4">
-      <PersonAvatar person={commit.committer} className="hidden h-8 w-8 sm:flex" />
+      <UserAvatar src={commit.committer.avatar} name={commit.committer.name} size={32} className="hidden sm:flex" />
       <div className="min-w-0 flex-1">
         <Link
           href={commitHref(repo, commit.id)}
@@ -179,7 +180,7 @@ function CommitRow({ repo, commit }: { repo: RepoRef; commit: CommitSummary }) {
           {body && <span className="text-muted-foreground"> …</span>}
         </Link>
         <p className="mt-1 flex flex-wrap items-center gap-x-1 text-xs text-muted-foreground">
-          <PersonAvatar person={commit.committer} className="mr-1 h-4 w-4 sm:hidden" />
+          <UserAvatar src={commit.committer.avatar} name={commit.committer.name} size={16} className="mr-1 sm:hidden" />
           <PersonLink name={commit.committer.name} className="font-medium text-foreground" />
           <span>
             committed <RelativeTime date={commit.committed_at} />

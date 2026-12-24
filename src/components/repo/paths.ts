@@ -1,5 +1,6 @@
 // URLs of repository pages, and lookups in a repository's flat list of files.
 import type { File as RepoFile } from '@/types/project';
+import { repoPath } from '@/utils/projects';
 
 /** A repository as it appears in URLs: `owner` is the owner's username. */
 export interface RepoRef {
@@ -9,8 +10,7 @@ export interface RepoRef {
 
 const encodePath = (path: string) => path.split('/').map(encodeURIComponent).join('/');
 
-export const repoHref = ({ owner, name }: RepoRef) =>
-  `/${encodeURIComponent(owner)}/${encodeURIComponent(name)}`;
+export const repoHref = ({ owner, name }: RepoRef) => repoPath(owner, name);
 
 /** A file or folder: at the latest version, or as of `commitId`. '' is the root. */
 export function pathHref(repo: RepoRef, path: string, commitId?: string | null): string {

@@ -1,11 +1,12 @@
 import { FolderTree, GitCommitHorizontal } from 'lucide-react';
 import Link from 'next/link';
+import { UserAvatar } from '@/components/Avatar';
 import { Button } from '@/components/ui/button';
 import type { CommitChange, CommitDetail } from '@/server/commits';
 import FileChanges from './FileChanges';
 import { splitMessage } from './history';
 import { commitHref, pathHref, type RepoRef, shortId } from './paths';
-import { PersonAvatar, PersonLink } from './Person';
+import { PersonLink } from './Person';
 import { RelativeTime } from './RelativeTime';
 
 interface CommitDetailsProps {
@@ -39,7 +40,7 @@ export function CommitDetails({ repo, commit, changes }: CommitDetailsProps) {
         </div>
         <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2 border-t bg-muted/30 px-4 py-3 text-sm text-muted-foreground">
           <div className="flex items-center gap-2">
-            <PersonAvatar person={commit.committer} />
+            <UserAvatar src={commit.committer.avatar} name={commit.committer.name} size={24} />
             <span>
               <PersonLink name={commit.committer.name} className="font-medium text-foreground" /> committed{' '}
               <RelativeTime date={commit.committed_at} />

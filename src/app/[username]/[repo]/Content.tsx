@@ -50,6 +50,9 @@ export default function Content({ repo, files, commit, atCommit, canWrite, isClo
   const [action, setAction] = useState<FileAction | null>(null);
   const [isRefreshing, startRefresh] = useTransition();
   const top = useRef<HTMLDivElement>(null);
+  // The visitor's own commit, until the files as of it have arrived.
+  const [ownCommit, setOwnCommit] = useState<{ id: string; after?: string } | null>(null);
+  const baseCommitId = ownCommit && ownCommit.after === commit?.id ? ownCommit.id : commit?.id;
 
   const path = atCommit ? pathFromTreeUrl(pathname) : cleanPath(searchParams?.get('path') ?? '');
   const location = useMemo(() => locate(files, path), [files, path]);
@@ -74,7 +77,8 @@ export default function Content({ repo, files, commit, atCommit, canWrite, isClo
     if ((top.current?.getBoundingClientRect().top ?? 0) < 0) top.current?.scrollIntoView();
   }, [path]);
 
-  const handleDone = (done: FileAction, newPath: string | null) => {
+  const handleDone = (done: FileAction, newPath: string | null, commitId: string) => {
+    setOwnCommit({ id: commitId, after: commit?.id });
     if (done.kind !== 'create') {
       const old = done.file.path;
       // Follow an open file, or folder, that was renamed or deleted.
@@ -180,6 +184,7 @@ export default function Content({ repo, files, commit, atCommit, canWrite, isClo
       <FileActionDialog
         repo={repo}
         action={action}
+        baseCommitId={baseCommitId}
         onClose={() => setAction(null)}
         onDone={handleDone}
         onReload={refresh}

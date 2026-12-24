@@ -1,11 +1,12 @@
 import { Archive, Code, GitCommitHorizontal, Globe, Lock, Settings } from 'lucide-react';
 import Link from 'next/link';
 import type { ReactNode } from 'react';
+import { UserAvatar } from '@/components/Avatar';
 import { cn } from '@/lib/utils';
 import type { RepositoryDetails } from '@/server/projects';
 import type { RepoPermissions } from '@/utils/supabase/repo-files';
 import { commitsHref, repoHref } from './paths';
-import { PersonAvatar, PersonLink, profileHref } from './Person';
+import { PersonLink, profileHref } from './Person';
 
 export type RepoTab = 'code' | 'commits' | 'settings';
 
@@ -68,7 +69,7 @@ export function RepoHeader({
             <ul className="flex list-none -space-x-2" aria-label="Members">
               {members.slice(0, MAX_AVATARS).map((member) => {
                 const href = profileHref(member.name);
-                const avatar = <PersonAvatar person={member} className="h-8 w-8 border-2 border-background" />;
+                const avatar = <UserAvatar src={member.avatar} name={member.name} size={32} className="border-2 border-background" />;
                 return (
                   <li key={member.id} title={member.name}>
                     {href ? (

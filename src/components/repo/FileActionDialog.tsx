@@ -13,7 +13,7 @@ import {
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { useToast } from '@/components/ui/use-toast';
-import { commitChanges, type RepoChange } from '@/lib/repo-client';
+import { commitChanges, CommitError, type RepoChange } from '@/lib/repo-client';
 import type { File as RepoFile } from '@/types/project';
 import { parentOf, type RepoRef } from './paths';
 
@@ -25,9 +25,11 @@ export type FileAction =
 interface FileActionDialogProps {
   repo: RepoRef;
   action: FileAction | null;
+  /** The commit the visitor is looking at. If there is a newer one, nothing is changed. */
+  baseCommitId?: string;
   onClose: () => void;
   /** Called after the commit. `path` is where the item is now, or null if it was deleted. */
-  onDone: (action: FileAction, path: string | null) => void;
+  onDone: (action: FileAction, path: string | null, commitId: string) => void;
   onReload: () => void;
 }
 
@@ -51,6 +53,7 @@ export function FileActionDialog({ action, onClose, ...props }: FileActionDialog
 function ActionForm({
   repo,
   action,
+  baseCommitId,
   onClose,
   onDone,
   onReload,
@@ -63,7 +66,7 @@ function ActionForm({
 }) {
   const { toast } = useToast();
   const [name, setName] = useState(action.kind === 'rename' ? action.file.name : '');
-  // A failed commit may mean that the page is out of date; a bad name doesn't.
+  // Reloading helps if the page is out of date, not against a bad name.
   const [error, setError] = useState<{ message: string; canReload: boolean } | null>(null);
 
   const type = action.kind === 'create' ? action.type : action.file.type;
@@ -97,13 +100,16 @@ function ActionForm({
     setIsSaving(true);
     setError(null);
     try {
-      await commitChanges(repo.owner, repo.name, message, [change]);
+      const commitId = await commitChanges(repo.owner, repo.name, message, [change], { baseCommitId });
       toast({ title: 'Committed', description: message });
-      onDone(action, path);
+      onDone(action, path, commitId);
       onClose();
     } catch (cause) {
-      const text = cause instanceof Error && cause.message !== 'Failed to fetch' ? cause.message : null;
-      setError({ message: text ?? 'Could not reach the server. Check your connection and try again.', canReload: !!text });
+      const refused = cause instanceof CommitError ? cause : null;
+      setError({
+        message: refused?.message ?? 'Could not reach the server. Check your connection and try again.',
+        canReload: refused?.status === 409 || refused?.status === 404,
+      });
     } finally {
       setIsSaving(false);
     }
@@ -163,7 +169,9 @@ function ActionForm({
               className="ml-2 font-medium underline underline-offset-2"
               onClick={() => {
                 onReload();
-                onClose();
+                // A new item can still be created; an existing one may be gone or different.
+                if (action.kind === 'create') setError(null);
+                else onClose();
               }}
             >
               Reload files
