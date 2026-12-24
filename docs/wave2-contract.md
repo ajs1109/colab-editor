@@ -1,5 +1,9 @@
 # Wave 2 contract
 
+> **Historical.** This was the working agreement while version 1.0 was built, in December 2026. What is true now is in
+> [ARCHITECTURE.md](ARCHITECTURE.md), the migrations and the code. It is kept because comments in migrations, which don't
+> change once released, refer to it, and for the exact guarantees of the live draft functions ("Live drafts").
+
 Shared interface for Waves 2 and 3. The rules in `wave1-contract.md` still apply (SQL function
 rules, permissions, names, live-data safety, verification, no edits to `package.json`).
 Where this file and `ROADMAP.md` disagree, this file wins. If you need to deviate, do the rest

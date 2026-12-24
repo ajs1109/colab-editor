@@ -1,56 +1,9 @@
-# 🧠 Collab Editor
+# 🧠 Colab Editor
 
-A real-time, GitHub-like collaborative code editor built with **Next.js**, **Supabase**, and **React Query**. It supports OAuth login, versioned project structure, live VS Code-style file editing, and file system with folders and commits.
+A code hosting site where people edit files together: repositories, a VS Code-style editor in which everyone
+sees each other's typing live, and a commit for every change. Built with Next.js and Supabase.
 
----
-
-## 🚀 Features
-
-### 🔐 Authentication
-- OAuth login using Supabase (Google/GitHub)
-- Secure session handling and access control
-
-### 🏠 Landing Page
-- Clean, responsive design with theme toggle
-- Built using **shadcn/ui** and **Magic UI**
-
-### 📁 GitHub-Style Project Structure
-- Create projects with folders and files
-- Hierarchical file tree with directory and file support
-- Metadata stored and versioned in Supabase
-
-### 💻 Live Editor
-- Real-time collaborative editing (Monaco-based) over Supabase Realtime
-- Live presence: see who is in a file, with their cursors and selections
-- VS Code-style layout with syntax highlighting
-- Code suggestions and language mode support
-- Commit straight from the editor with a message (`Ctrl/Cmd + S`)
-
-### 📝 Commit History
-- Every create, edit, rename and delete is recorded as a commit
-- Browse the repository as it was at any commit
-- View commit logs for projects
-- Structured using `commits`, `file_changes`, and `file_tree` tables in Supabase
-
-### ✨ UX Enhancements
-- Dark/light theme toggle
-- Responsive layout
-- Realtime sync with database via React Query
-
----
-
-## 🛠 Tech Stack
-
-| Layer      | Technologies                             |
-|------------|------------------------------------------|
-| Frontend   | Next.js, React, React Query              |
-| Backend    | Supabase (PostgreSQL, Auth, Storage)     |
-| UI/UX      | Tailwind CSS, shadcn/ui, Magic UI        |
-| Editor     | Monaco Editor (VS Code-like experience)  |
-| Auth       | Supabase OAuth                           |
-| State Mgmt | React Query                              |
-
----
+🔗 [colab-editor.vercel.app](https://colab-editor.vercel.app)
 
 ## 📸 Screenshots
 
@@ -58,58 +11,94 @@ A real-time, GitHub-like collaborative code editor built with **Next.js**, **Sup
 |--------------|-------------|-----------|
 | ![Landing](./screenshots/landing.png) | ![Editor](./screenshots/editor.png) | ![Tree](./screenshots/tree.png) |
 
----
+## What it does
 
-## 🌐 Live Demo
+- **Repositories**, public or private. Create, edit, rename, move and delete files and folders in the browser;
+  READMEs are rendered.
+- **Live editing.** See others' text and cursors while they type. Text that nobody has committed yet is kept
+  when everyone leaves.
+- **Commits.** Every change is one. Read the history, see what a commit changed, and browse the repository as
+  it was then. If someone else committed first, you compare the versions instead of overwriting theirs.
+- **Members.** Invite people by username or email as reader, writer or admin.
+- **Accounts** by email, GitHub or Google, with a username and a public profile.
+- Close a repository to make it read-only. Light and dark theme.
 
-🔗 [colab-editor.vercel.app](https://colab-editor.vercel.app)
+It doesn't have branches, pull requests, issues, binary files, or a way to run code.
 
----
+## Try it on your computer
 
-## 📦 Getting Started
-
-### 1. Clone the Repository
+No Supabase account needed: a script starts a local stand-in with a real PostgreSQL and authentication server.
+It needs **Linux** (on Windows, WSL), Node 22, PostgreSQL 16, `curl`, `tar` and `xz`.
 
 ```bash
+sudo apt-get install -y postgresql-16 curl xz-utils
 git clone https://github.com/ajs1109/colab-editor.git
 cd colab-editor
+npm ci
+LOCAL_STACK_PORT=54321 npm run stack -- -- npm run dev
 ```
 
-### 2. Install Dependencies
+Open http://localhost:3000 and create an account. Any address will do, since no email leaves your computer. To
+get the confirmation link, use this in a second terminal and open the link in the same browser:
 
 ```bash
-npm install
+curl -s -H 'x-local-stack: 1' 'http://127.0.0.1:54321/local/mail?wait=9000&to=me@example.com' | node -p 'JSON.parse(fs.readFileSync(0)).links[0]'
 ```
 
-### 3. Set Environment Variables
+Ctrl+C stops everything **and deletes the data**. Signing in with GitHub or Google doesn't work here. More:
+[scripts/local-stack](scripts/local-stack/README.md).
+
+## Set it up with Supabase
+
+For a **new** Supabase project. If you have a database from an older version of this app, follow
+[docs/LAUNCH.md](docs/LAUNCH.md) instead.
+
+1. **Database.** Copy the *Session pooler* string from the dashboard's *Connect* button, put the password in,
+   and run:
+
+   ```bash
+   npm ci
+   npx supabase db push --db-url 'postgresql://postgres.…'
+   ```
+
+   On the Free plan, also run [`scripts/limits-free-plan.sql`](scripts/limits-free-plan.sql) in the SQL
+   editor.
+2. **Dashboard settings**, as listed in [LAUNCH.md,
+   C6](docs/LAUNCH.md#c6-settings-in-the-live-projects-dashboard). Two are essential: Realtime's "Allow public
+   access to channels" **off**, and "Confirm email" **on**. Add `http://localhost:3000/**` to the redirect
+   URLs for development.
+3. **Variables.** `cp .env.example .env.local`, and fill it in.
+4. `npm run dev`
+
+**Deploying:** import the repository in [Vercel](https://vercel.com/new) and add the same variables. `main` is
+deployed on every push; migrations aren't, see [CONTRIBUTING.md](CONTRIBUTING.md#adding-a-migration).
+Supabase's Free plan has no backups: [docs/BACKUPS.md](docs/BACKUPS.md).
+
+## Tests
 
 ```bash
-cp .env.example .env.local
+npm run lint && npm run typecheck && npm test   # no database
+npm run test:db                                 # migrations and permissions, needs PostgreSQL 16
+npm run test:e2e                                # in a browser, needs the local stack
 ```
 
-Fill in your Supabase URL and anon key (Project Settings → API) and a Resend API key (used for project invitation emails). Never commit real keys.
+[CONTRIBUTING.md](CONTRIBUTING.md) has the rest.
 
-### 4. Set Up Supabase
+## Where things are
 
-1. **Database**: run `supabase/migrations/0001_versioned_files.sql` in the Supabase SQL editor (or with `supabase db push`). It creates the `commits`, `file_tree` and `file_changes` tables if they are missing and adds the `is_deleted` column the file history relies on. It is safe to run on an existing database.
-2. **Auth**: enable the GitHub and Google providers under Authentication → Providers and add `http://localhost:3000/auth/callback` (plus your production URL) to the redirect URLs.
-3. **Realtime**: nothing to configure. Live editing uses Realtime broadcast and presence channels, which are on by default.
+| | |
+|---|---|
+| `src/app` | Pages and API routes (Next.js App Router) |
+| `src/lib/collab` | Live editing with [Yjs](https://yjs.dev) and Monaco |
+| `src/server`, `src/utils/supabase` | Reading data, permissions, commits |
+| `supabase/migrations`, `supabase/tests` | Tables, permissions, functions, and their tests |
+| `scripts`, `e2e` | Local stack, backups, upgrades; end-to-end tests |
 
-### 5. Run the Development Server
+| Document | |
+|---|---|
+| [ARCHITECTURE.md](docs/ARCHITECTURE.md) | How it works and why |
+| [LAUNCH.md](docs/LAUNCH.md) | Upgrading a live site, step by step, and the way back |
+| [BACKUPS.md](docs/BACKUPS.md) | Making, testing and restoring backups |
+| [CONTRIBUTING.md](CONTRIBUTING.md) | Checks, tests, migrations |
 
-```bash
-npm run dev
-```
-
-The app will be available at http://localhost:3000.
-
-## 🧩 How It Works
-
-- **Versioned files**: each commit stores a `file_tree` row only for the paths it changed. A repository's state at any commit is the newest row for each path at or before that commit, and deleted paths are stored as tombstones (`is_deleted = true`). All of this lives in `src/utils/supabase/repo-files.ts`.
-- **Saving**: the explorer and the editor both send changes to `POST /api/repo/[username]/[repo]/commits`. This route checks that the signed-in user has write access and records the change as a commit.
-- **Live editing**: `src/hooks/useCollaboration.ts` joins a Supabase Realtime channel per file. Edits are broadcast as Monaco deltas, presence carries each user's cursor and selection, and a newcomer gets the current unsaved buffer from the longest-present collaborator. Edits are relayed in arrival order with no conflict resolution (OT or CRDT), so two people typing at the same spot at the same moment can occasionally end up with different text. Saving, or reopening the file, brings everyone back to the same content.
-
-## 🤝 Contributing
-Contributions are welcome!
-Please open issues or pull requests for features, bugs, or improvements.
-
+Issues and pull requests are welcome.

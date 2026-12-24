@@ -1,5 +1,9 @@
 # Wave 1 contract
 
+> **Historical.** This was the working agreement while version 1.0 was built, in December 2026. What is true now is in
+> [ARCHITECTURE.md](ARCHITECTURE.md), the migrations and the code. It is kept because comments in migrations, which don't
+> change once released, refer to it and because it has the reasons for some details.
+
 Shared interface for Wave 1 (T04–T08, T15a). Revised Dec 24, 2026 after the architecture
 review. **Where this file and `ROADMAP.md` disagree, this file wins.**
 If your task needs to deviate, stop and report back instead of improvising.

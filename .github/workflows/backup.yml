@@ -1,0 +1,91 @@
+# A daily encrypted backup of the database, for projects on Supabase's Free plan, which has none.
+# Setting it up and restoring: docs/BACKUPS.md.
+#
+# It does nothing until the variable BACKUP_AGE_RECIPIENT is set, and refuses to run in a public
+# repository, where everyone could download the backups. If this repository is public, copy
+# this file into a private one; it needs nothing else from here.
+#
+# The files are encrypted to a public key. The private key is not on GitHub, so neither GitHub nor
+# anyone who gets into the repository can read the backups.
+name: Database backup
+
+on:
+  schedule:
+    - cron: '23 3 * * *' # UTC. Not on the hour, when GitHub is busy and skips runs.
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: database-backup
+
+jobs:
+  backup:
+    name: Dump, encrypt, store
+    if: vars.BACKUP_AGE_RECIPIENT != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Refuse to run in a public repository
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          private=$(gh api "repos/$GITHUB_REPOSITORY" --jq .private)
+          if [ "$private" != true ]; then
+            echo "::error::Backups must not be stored in a public repository. See docs/BACKUPS.md."
+            exit 1
+          fi
+
+      - name: Install tools
+        env:
+          SUPABASE_TELEMETRY_DISABLED: 1
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -yq age
+          npm install --global supabase@2.122.1
+          supabase --version
+
+      - name: Dump
+        env:
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+          SUPABASE_TELEMETRY_DISABLED: 1
+        run: |
+          set -euo pipefail
+          if [ -z "$SUPABASE_DB_URL" ]; then
+            echo "::error::The secret SUPABASE_DB_URL is missing."
+            exit 1
+          fi
+          umask 077
+          mkdir -p "$RUNNER_TEMP/backup"
+          cd "$RUNNER_TEMP/backup"
+          supabase db dump --db-url "$SUPABASE_DB_URL" --role-only -f roles.sql
+          supabase db dump --db-url "$SUPABASE_DB_URL" -f schema.sql
+          supabase db dump --db-url "$SUPABASE_DB_URL" --data-only --use-copy -f data.sql
+          supabase db dump --db-url "$SUPABASE_DB_URL" --data-only --use-copy --schema public -f public-data.sql
+          # A dump that broke off, or of the wrong project, should not pass for a backup.
+          grep -q 'CREATE TABLE.*"public"."projects"' schema.sql
+          for table in '"auth"."users"' '"public"."users"' '"public"."projects"'; do
+            grep -q "^COPY $table " data.sql
+          done
+          grep -q 'PostgreSQL database dump complete' data.sql
+          grep -q 'PostgreSQL database dump complete' public-data.sql
+
+      - name: Encrypt
+        env:
+          RECIPIENT: ${{ vars.BACKUP_AGE_RECIPIENT }}
+        run: |
+          set -euo pipefail
+          file="$RUNNER_TEMP/colab-editor-$(date -u +%Y-%m-%d-%H%M).tar.gz.age"
+          tar -C "$RUNNER_TEMP/backup" -cz roles.sql schema.sql data.sql public-data.sql | age -r "$RECIPIENT" -o "$file"
+          rm -r "$RUNNER_TEMP/backup"
+          ls -l "$file"
+          echo "FILE=$file" >> "$GITHUB_ENV"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: database-backup
+          path: ${{ env.FILE }}
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 30
