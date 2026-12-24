@@ -136,6 +136,10 @@ describe('POST /api/repo/[username]/[repo]/commits', () => {
     };
     failWith('PT403');
     expect(await post({ message: 'm', changes })).toEqual({ status: 403, json: { error: 'db text' } });
+    failWith('PT413');
+    expect(await post({ message: 'm', changes })).toEqual({ status: 413, json: { error: 'db text' } });
+    failWith('PT429');
+    expect(await post({ message: 'm', changes })).toEqual({ status: 429, json: { error: 'db text' } });
     failWith('23503');
     expect(await post({ message: 'm', changes })).toEqual({ status: 500, json: { error: 'Internal server error' } });
     expect(console.error).toHaveBeenCalledOnce();

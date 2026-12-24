@@ -14,6 +14,12 @@ const RPC_ERRORS: Record<string, { status: number; error: string }> = {
   PT400: { status: 400, error: 'That project name is not allowed' },
   PT401: { status: 401, error: 'You must be signed in' },
   PT409: { status: 409, error: DUPLICATE_NAME_ERROR },
+  // The README's size has been checked already, so this is about all of the user's projects.
+  PT413: {
+    status: 413,
+    error: 'You have reached the limit on projects or storage. Delete a project you no longer need, then try again.',
+  },
+  PT429: { status: 429, error: 'You have created too many projects in a short time. Try again later.' },
 };
 
 function errorResponse(error: string, status: number) {
