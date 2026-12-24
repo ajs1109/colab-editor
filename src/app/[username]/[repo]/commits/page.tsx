@@ -1,41 +1,47 @@
-// app/[username]/[repo]/commits/page.tsx
+import type { Metadata } from 'next';
 import CommitHistory from '@/components/repo/CommitHistory';
-import { projects } from '@/utils/projects';
-import RepositoryLayout from "../repoLayout";
+import { parsePage } from '@/components/repo/history';
+import { decodeParam, openRepo, orNotFound } from '@/server/access';
+import { getCommits } from '@/server/commits';
+import { getProject } from '@/server/projects';
+import RepositoryLayout from '../repoLayout';
+
+export const metadata: Metadata = { title: 'Commits' };
+
+const PAGE_SIZE = 20;
 
 export default async function CommitsPage({
   params,
   searchParams,
 }: {
-  params: { username: string; repo: string };
-  searchParams?: { page?: string };
+  params: Promise<{ username: string; repo: string }>;
+  searchParams: Promise<{ page?: string | string[]; committer?: string | string[] }>;
 }) {
   const { username, repo } = await params;
-  const searchParam = await searchParams;
-  const page = searchParam?.page ? parseInt(searchParam?.page) : 1;
-  const commitsResponse = await projects.getCommits(username, repo, page);
-  const commitsData = await commitsResponse.json();
+  const query = await searchParams;
+  const page = parsePage(query.page);
+  // Usernames are lower case.
+  const committer = [query.committer].flat()[0]?.trim().toLowerCase() || undefined;
 
-  if (!commitsData.commits) {
-    return <div>Error loading commits</div>;
-  }
-
-  // Get basic repo info for the header
-  const repoResponse = await projects.getProject(username, repo);
-  const repoData = await repoResponse.json();
+  const opened = await orNotFound(openRepo(decodeParam(username), decodeParam(repo)));
+  const [project, history] = await orNotFound(
+    Promise.all([getProject(opened), getCommits(opened, page, PAGE_SIZE, committer)])
+  );
+  const { name, creator, members } = project.repository;
 
   return (
-    <RepositoryLayout repoData={repoData}>
-      <div className="container py-8">       
-        <div className="mt-6">
-          <CommitHistory 
-            commits={commitsData.commits} 
-            repo={repo}
-            username={username}
-            members={repoData.repository.members}
-          />
-        </div>
-      </div>
+    <RepositoryLayout repoData={project}>
+      <main className="container px-4 py-6 sm:px-8">
+        <CommitHistory
+          repo={{ owner: creator.name, name }}
+          commits={history.commits}
+          total={history.total}
+          page={page}
+          pageCount={Math.ceil(history.total / PAGE_SIZE)}
+          committer={committer}
+          people={[creator, ...members.filter((member) => member.id !== creator.id)]}
+        />
+      </main>
     </RepositoryLayout>
   );
 }

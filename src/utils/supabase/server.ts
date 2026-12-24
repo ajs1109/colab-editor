@@ -1,6 +1,10 @@
-'use server'
+// Supabase client for server components, route handlers and server actions. It reads
+// the session from the cookies, so queries run as the signed-in user (or as anon).
+//
+// Not a "use server" module: that would expose createClient itself as a server action.
+import 'server-only';
 
-import { createServerClient, type CookieOptions } from '@supabase/ssr';
+import { createServerClient } from '@supabase/ssr';
 import { cookies } from 'next/headers';
 
 export const createClient = async () => {
@@ -20,14 +24,11 @@ export const createClient = async () => {
               cookieStore.set(name, value, options)
             );
           } catch {
-            // The `setAll` method was called from a Server Component.
-            // This can be ignored if you have middleware refreshing
-            // user sessions.
+            // Server components cannot set cookies. The middleware refreshes the
+            // session instead.
           }
         },
       },
     }
   );
-}
-
-
+};

@@ -13,7 +13,8 @@ import {
 } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { auth, type AuthError } from '@/utils/auth';
+import { auth } from '@/utils/auth';
+import { getAuthError } from '@/utils/auth-errors';
 import { useToast } from '@/components/ui/use-toast';
 
 export function ResetPasswordForm() {
@@ -36,18 +37,19 @@ export function ResetPasswordForm() {
 
     try {
       setIsLoading(true);
-      await auth.resetPassword(password);
+      const { redirectTo } = await auth.resetPassword(password);
       toast({
         title: 'Success',
-        description: 'Your password has been reset.',
+        description: 'Your password has been changed.',
       });
-      router.push('/login');
+      // The reset link already signed them in.
+      router.push(redirectTo);
+      router.refresh();
     } catch (error) {
-      const authError = error as AuthError;
       toast({
         variant: 'destructive',
         title: 'Error',
-        description: authError.message,
+        description: getAuthError(error).message,
       });
     } finally {
       setIsLoading(false);

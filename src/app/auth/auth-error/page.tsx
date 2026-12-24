@@ -1,3 +1,4 @@
+import type { Metadata } from 'next';
 import { Button } from '@/components/ui/button';
 import {
   Card,
@@ -8,13 +9,16 @@ import {
   CardTitle,
 } from '@/components/ui/card';
 import Link from 'next/link';
+import { authErrorMessage } from '../error-reasons';
+
+export const metadata: Metadata = { title: 'Sign-in problem', robots: { index: false } };
 
 export default async function AuthErrorPage({
   searchParams,
 }: {
-  searchParams: Promise<{ error?: string }>;
+  searchParams: Promise<{ reason?: string | string[] }>;
 }) {
-  const { error: errorMessage } = await searchParams;
+  const { reason } = await searchParams;
 
   return (
     <div className="flex items-center justify-center h-minus-135">
@@ -27,12 +31,7 @@ export default async function AuthErrorPage({
         </CardHeader>
         <CardContent className="grid gap-4">
           <p className="text-sm text-muted-foreground">
-            {errorMessage}
-            <ul className="list-disc list-inside mt-2">
-              <li>An expired or invalid link</li>
-              <li>A cancelled OAuth process</li>
-              <li>A technical issue</li>
-            </ul>
+            {authErrorMessage(reason)}
           </p>
         </CardContent>
         <CardFooter className="flex flex-col gap-2">
@@ -40,7 +39,7 @@ export default async function AuthErrorPage({
             <Link href="/login">Return to Login</Link>
           </Button>
           <Button asChild variant="outline" className="w-full">
-            <Link href="/">Go to Home</Link>
+            <Link href="/forgot-password">Reset password</Link>
           </Button>
         </CardFooter>
       </Card>

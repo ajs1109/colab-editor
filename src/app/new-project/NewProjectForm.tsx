@@ -1,309 +1,247 @@
-"use client";
+'use client';
 
-import TextEditor from "@/components/TextEditor";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import { Textarea } from "@/components/ui/textarea";
-import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
-import { useState, useEffect } from "react";
-import { Button } from "@/components/ui/button";
-import { createClient } from "@/lib/apiClient";
-import { toast } from "@/components/ui/use-toast";
-import { useRouter } from "next/navigation";
-import { successBtnStyles } from "../commonStyles";
-import { cn } from "@/lib/utils";
-import { createProject } from "@/utils/supabase/functions/projects";
+import { useRef, useState, type FormEvent } from 'react';
+import { flushSync } from 'react-dom';
+import dynamic from 'next/dynamic';
+import { useRouter } from 'next/navigation';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
+import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { Textarea } from '@/components/ui/textarea';
+import { cn } from '@/lib/utils';
+import { successBtnStyles } from '../commonStyles';
+import { validateDescription, validateProjectName, validateReadme } from './validation';
 
-interface ValidateProjectNameProps {
-  valid: boolean;
-  message: string;
+const ReadmePreview = dynamic(() => import('./ReadmePreview'), {
+  loading: () => <p className="text-sm text-muted-foreground">Loading preview...</p>,
+});
+
+const VISIBILITIES = [
+  {
+    value: 'public',
+    label: 'Public',
+    help: 'Anyone on the internet can see this project. You choose who can commit.',
+  },
+  {
+    value: 'private',
+    label: 'Private',
+    help: 'You choose who can see and commit to this project.',
+  },
+];
+
+const errorStyles = 'text-xs text-red-600 dark:text-red-400';
+const invalidStyles = 'border-red-500 dark:border-red-500';
+
+// Always rendered, so screen readers announce messages that appear later.
+function FieldError({ id, message }: { id: string; message: string | null }) {
+  return (
+    <p id={id} aria-live="polite" className={errorStyles}>
+      {message}
+    </p>
+  );
 }
 
 export function NewProjectForm() {
-  const [name, setName] = useState("");
-  const [description, setDescription] = useState("");
-  const [readme, setReadme] = useState("");
-  const [visibility, setVisibility] = useState("private");
-  const [isCreating, setIsCreating] = useState(false);
-  const [nameError, setNameError] = useState<ValidateProjectNameProps>({valid: false, message: "Project name is required"});
-  const [isCheckingUniqueness, setIsCheckingUniqueness] = useState(false);
   const router = useRouter();
+  const [name, setName] = useState('');
+  const [description, setDescription] = useState('');
+  const [visibility, setVisibility] = useState('private');
+  const [readme, setReadme] = useState('');
+  const [readmeTab, setReadmeTab] = useState('write');
 
-  // Convert invalid characters to valid repository name
-  const sanitizeProjectName = (input: string): string => {
-    let sanitized = input.replace(/[^a-zA-Z0-9-_]/g, "-");
+  // An untouched, empty name is only an error once the user has typed or submitted.
+  const [showNameError, setShowNameError] = useState(false);
+  const [takenError, setTakenError] = useState<string | null>(null);
+  const [formError, setFormError] = useState<string | null>(null);
+  const [signedOut, setSignedOut] = useState(false);
+  const [isCreating, setIsCreating] = useState(false);
+  // State updates too late to stop a second submit in the same tick.
+  const inFlight = useRef(false);
 
-    sanitized = sanitized.replace(/^[-_]+|[-_]+$/g, "");
+  const nameRef = useRef<HTMLInputElement>(null);
+  const descriptionRef = useRef<HTMLTextAreaElement>(null);
+  const readmeRef = useRef<HTMLTextAreaElement>(null);
 
-    sanitized = sanitized.replace(/[-_]+/g, "-");
+  const nameError = validateProjectName(name);
+  const shownNameError = showNameError ? nameError ?? takenError : null;
+  const descriptionError = validateDescription(description);
+  const readmeError = validateReadme(readme);
 
-    return sanitized;
-  };
+  const handleSubmit = async (e: FormEvent) => {
+    e.preventDefault();
+    if (inFlight.current) return;
 
-  // Validate project name format
-  const validateProjectName = (name: string): ValidateProjectNameProps => {
-    let response: ValidateProjectNameProps = {valid: false, message: ""};
-    const sanitized = sanitizeProjectName(name);
-
-    if (!name.trim()) 
-      response.message = "Project name is required";
-
-    else if (name.length < 3) 
-      response.message = "Project name must be at least 3 characters long";
-
-    else if (name.length > 50) 
-      response.message = "Project name must be less than 50 characters";
-
-    else if (!sanitized) 
-      response.message = "Project name cannot be empty after removing invalid characters";
-
-    else if (sanitized !== name) {
-      response.message = "Project name will be: " + sanitized;
-      response.valid = true;
+    setShowNameError(true);
+    setFormError(null);
+    setSignedOut(false);
+    if (nameError || takenError) return nameRef.current?.focus();
+    if (descriptionError) return descriptionRef.current?.focus();
+    if (readmeError) {
+      flushSync(() => setReadmeTab('write')); // a hidden textarea can't take focus
+      return readmeRef.current?.focus();
     }
 
-    else response.valid = true;
-
-    return response;
-  };
-
-  // Check if project name is unique for the user
-  const checkProjectNameUniqueness = async (
-    projectName: string,
-    userId: string
-  ): Promise<boolean> => {
+    inFlight.current = true;
+    setIsCreating(true);
     try {
-      setIsCheckingUniqueness(true);
-      const supabase = createClient();
+      const res = await fetch('/api/projects', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name, description, isPublic: visibility === 'public', readme }),
+      });
+      const result = await res.json();
 
-      const { data, error } = await supabase
-        .from("projects")
-        .select("id")
-        .ilike("name", projectName.toLowerCase())
-        .eq("user_id", userId)
-        .single();
-
-      if (error && error.code === "PGRST116") {
-        // No rows returned, name is unique
-        return true;
-      }
-
-      return !data; // If data exists, name is not unique
-    } catch (error) {
-      console.error("Error checking name uniqueness:", error);
-      return false;
-    } finally {
-      setIsCheckingUniqueness(false);
-    }
-  };
-
-  // Debounced name validation with live uniqueness checking
-  useEffect(() => {
-    if (!name) {
-      setNameError({valid: false, message: "Project name is required"});
-      return;
-    }
-
-    // Immediate format validation
-    const formatError = validateProjectName(name);
-    setNameError(formatError);
-
-    if (!formatError.valid) 
-      return;
-
-    // Debounced uniqueness check
-    const timeoutId = setTimeout(async () => {
-      try {
-        const supabase = createClient();
-        const {
-          data: { session },
-        } = await supabase.auth.getSession();
-
-        const sanitized = sanitizeProjectName(name);
-
-        if (session) {
-          const isUnique = await checkProjectNameUniqueness(
-            sanitized,
-            session.user.id
-          );
-
-          if (!isUnique) 
-            setNameError({valid: false, message: "A project with this name already exists"});
-          else if(sanitized !== name)
-            setNameError({valid: true, message: `Project name will be: ${sanitized}`});
-          else
-            setNameError({valid: true, message: "Project name is Available"});
-
-        }
-      } catch (error) {
-        console.error("Error during validation:", error);
-        setNameError({valid: false, message: "Error checking project name"});
-      }
-    }, 300); // Reduced delay for faster feedback
-
-    return () => clearTimeout(timeoutId);
-  }, [name]);
-
-  const handleCreateProject = async () => {
-    // Use sanitized name for creation
-    const sanitizedName = sanitizeProjectName(name);
-
-    // Validate sanitized name
-    const formatError = validateProjectName(sanitizedName);
-    if (formatError) {
-      setNameError(formatError);
-      return;
-    }
-
-    try {
-      setIsCreating(true);
-      const supabase = createClient();
-
-      const {
-        data: { session },
-      } = await supabase.auth.getSession();
-      if (!session) throw new Error("Not authenticated");
-
-      // Final uniqueness check with sanitized name
-      const isUnique = await checkProjectNameUniqueness(
-        sanitizedName,
-        session.user.id
-      );
-      if (!isUnique) {
-        setNameError({valid: false, message: "A project with this name already exists"});
+      const destination = res.ok ? result.url : result.redirect;
+      if (destination) {
+        // Stay disabled while the next page loads.
+        router.push(destination);
         return;
       }
 
-      const projectData: ProjectWithOptions = {
-        name: sanitizedName,
-        description,
-        readme,
-        is_public: visibility === "public",
-      };
-
-      const project = await createProject(
-        projectData as ProjectWithOptions,
-        session.user.id
-      );
-
-      toast({
-        title: "Success",
-        description: "Project created successfully",
-      });
-
-      router.push(`/projects/${project.id}`);
-    } catch (error) {
-      console.error("Error creating project:", error);
-      toast({
-        variant: "destructive",
-        title: "Error",
-        description:
-          error instanceof Error
-            ? error.message
-            : "Failed to create project. Please try again.",
-      });
-    } finally {
-      setIsCreating(false);
+      if (res.status === 409) {
+        setTakenError(result.error);
+        nameRef.current?.focus();
+      } else {
+        setSignedOut(res.status === 401);
+        setFormError(
+          res.status < 500 && result.error
+            ? result.error
+            : 'Something went wrong while creating the project. Please try again.'
+        );
+      }
+    } catch {
+      setFormError('Could not create the project. Check your connection and try again.');
     }
+    inFlight.current = false;
+    setIsCreating(false);
   };
 
   return (
-    <div className="space-y-4">
-      <div className="space-y-1 max-w-full">
-
-          <Label className="text-xs">Project name</Label>
-          <div className="flex gap-2 items-center">
-            <Input
-              placeholder="Name of project"
-              value={name}
-              onChange={(e) => setName(e.currentTarget.value)}
-              className= "max-w-96"
-            />
-        </div>
-
-        {!isCheckingUniqueness && <p className={cn("text-xs mt-1", nameError.valid ? "text-green-600" : "text-red-500")}>{nameError.message}</p>}
-
-        {isCheckingUniqueness && (
-          <p className="text-xs text-muted-foreground mt-1">
-            Checking availability...
-          </p>
-        )}
-
-        <p className="text-xs text-muted-foreground mt-1">
-          Only letters, numbers, hyphens, and underscores allowed. Invalid
-          characters will be replaced with hyphens.
+    <form onSubmit={handleSubmit} noValidate className="space-y-6">
+      <div className="max-w-96 space-y-1.5">
+        <Label htmlFor="project-name">Project name</Label>
+        <Input
+          id="project-name"
+          ref={nameRef}
+          value={name}
+          onChange={(e) => {
+            setName(e.target.value);
+            setShowNameError(true);
+            setTakenError(null);
+          }}
+          placeholder="my-project"
+          autoComplete="off"
+          autoCapitalize="none"
+          spellCheck={false}
+          required
+          aria-invalid={!!shownNameError}
+          aria-describedby="project-name-error project-name-help"
+          className={cn(shownNameError && invalidStyles)}
+        />
+        <FieldError id="project-name-error" message={shownNameError} />
+        <p id="project-name-help" className="text-xs text-muted-foreground">
+          Up to 100 letters, numbers, hyphens, underscores and periods.
         </p>
       </div>
 
-      <div className="space-y-1 max-w-[28rem]">
-        <Label className="text-xs">Short description (Optional)</Label>
+      <div className="max-w-[28rem] space-y-1.5">
+        <Label htmlFor="project-description">Short description (optional)</Label>
         <Textarea
+          id="project-description"
+          ref={descriptionRef}
           value={description}
-          onChange={(e) => setDescription(e.currentTarget.value)}
-          placeholder="A short description about this project"
+          onChange={(e) => setDescription(e.target.value)}
+          placeholder="A short description of this project"
           rows={3}
+          aria-invalid={!!descriptionError}
+          aria-describedby="project-description-error"
+          className={cn(descriptionError && invalidStyles)}
         />
+        <FieldError id="project-description-error" message={descriptionError} />
       </div>
 
       <div className="space-y-3">
-        <Label className="text-xs">Visibility</Label>
+        <Label id="visibility-label" asChild>
+          <span>Visibility</span>
+        </Label>
         <RadioGroup
           value={visibility}
           onValueChange={setVisibility}
-          className="space-y-3"
+          aria-labelledby="visibility-label"
+          className="gap-3"
         >
-          <div className="flex items-start space-x-3">
-            <RadioGroupItem value="public" id="public" className="mt-1" />
-            <div className="space-y-1">
-              <Label
-                htmlFor="public"
-                className="text-sm font-medium cursor-pointer"
-              >
-                Public
-              </Label>
-              <p className="text-xs text-muted-foreground">
-                Anyone on the internet can see this project. You choose who can
-                commit.
-              </p>
+          {VISIBILITIES.map(({ value, label, help }) => (
+            <div key={value} className="flex items-start gap-3">
+              <RadioGroupItem value={value} id={value} className="mt-1" aria-describedby={`${value}-help`} />
+              <div className="space-y-1">
+                <Label htmlFor={value} className="cursor-pointer">
+                  {label}
+                </Label>
+                <p id={`${value}-help`} className="text-xs text-muted-foreground">
+                  {help}
+                </p>
+              </div>
             </div>
-          </div>
-          <div className="flex items-start space-x-3">
-            <RadioGroupItem value="private" id="private" className="mt-1" />
-            <div className="space-y-1">
-              <Label
-                htmlFor="private"
-                className="text-sm font-medium cursor-pointer"
-              >
-                Private
-              </Label>
-              <p className="text-xs text-muted-foreground">
-                You choose who can see and commit to this project.
-              </p>
-            </div>
-          </div>
+          ))}
         </RadioGroup>
       </div>
 
-      <div className="space-y-1 max-w-[40rem]">
-        <Label className="text-xs">README</Label>
-        <TextEditor
-          content=""
-          onChange={(text) => setReadme(text)}
-          isEditable
-        />
+      <div className="max-w-[40rem] space-y-1.5">
+        <Label htmlFor="project-readme">README (optional)</Label>
+        <p id="project-readme-help" className="text-xs text-muted-foreground">
+          Written in Markdown and saved as README.md in your project.
+        </p>
+        <Tabs value={readmeTab} onValueChange={setReadmeTab}>
+          <TabsList aria-label="README editor">
+            <TabsTrigger value="write">Write</TabsTrigger>
+            <TabsTrigger value="preview">Preview</TabsTrigger>
+          </TabsList>
+          {/* Kept mounted so undo history and scroll position survive a preview. */}
+          <TabsContent value="write" forceMount tabIndex={-1} className="data-[state=inactive]:hidden">
+            <Textarea
+              id="project-readme"
+              ref={readmeRef}
+              value={readme}
+              onChange={(e) => setReadme(e.target.value)}
+              placeholder="# My project"
+              rows={12}
+              spellCheck={false}
+              aria-invalid={!!readmeError}
+              aria-describedby="project-readme-error project-readme-help"
+              className={cn('font-mono', readmeError && invalidStyles)}
+            />
+          </TabsContent>
+          <TabsContent value="preview" className="min-h-[266px] rounded-md border p-4">
+            {readme.trim() ? (
+              <ReadmePreview source={readme} />
+            ) : (
+              <p className="text-sm text-muted-foreground">Nothing to preview</p>
+            )}
+          </TabsContent>
+        </Tabs>
+        <FieldError id="project-readme-error" message={readmeError} />
       </div>
 
-      <Button
-        onClick={handleCreateProject}
-        className={cn(successBtnStyles, "w-28")}
-        disabled={
-          isCreating ||
-          isCheckingUniqueness ||
-          !validateProjectName(sanitizeProjectName(name)).valid
-        }
-      >
-        {isCreating ? "Creating..." : "Create"}
-      </Button>
-    </div>
+      <div className="space-y-3">
+        <div role="alert" className={cn(errorStyles, 'text-sm')}>
+          {formError}
+          {signedOut && (
+            <>
+              {'. '}
+              {/* A new tab, so what has been typed here isn't lost. */}
+              <a href="/login" target="_blank" rel="noopener noreferrer" className="underline">
+                Sign in in a new tab
+              </a>
+              , then try again.
+            </>
+          )}
+        </div>
+        <Button type="submit" className={cn(successBtnStyles, 'min-w-28')} disabled={isCreating}>
+          {isCreating ? 'Creating...' : 'Create project'}
+        </Button>
+      </div>
+    </form>
   );
 }

@@ -1,45 +1,32 @@
-// app/[username]/[repo]/commits/[commit_id]/page.tsx
+import type { Metadata } from 'next';
 import { CommitDetails } from '@/components/repo/CommitDetails';
-import { projects } from '@/utils/projects';
+import { decodeParam, openRepo, orNotFound } from '@/server/access';
+import { getCommit } from '@/server/commits';
+import { getProject } from '@/server/projects';
 import RepositoryLayout from '../../repoLayout';
-import { notFound } from 'next/navigation';
-import { getCommit } from '@/utils/supabase/functions/projects';
+import { commitMetadata } from '../../metadata';
+
+export async function generateMetadata({ params }: { params: Promise<{ username: string; repo: string; commit_id: string }> }): Promise<Metadata> {
+  return commitMetadata(params, (await params).commit_id);
+}
 
 export default async function CommitPage({
   params,
 }: {
-  params: { username: string; repo: string; commit_id: string };
+  params: Promise<{ username: string; repo: string; commit_id: string }>;
 }) {
   const { username, repo, commit_id } = await params;
-  // Fetch commit details
-  const commitResponse = await getCommit(
-    username,
-    repo,
-    commit_id
+  const opened = await orNotFound(openRepo(decodeParam(username), decodeParam(repo)));
+  const [project, { commit, changes }] = await orNotFound(
+    Promise.all([getProject(opened), getCommit(opened, commit_id)])
   );
-  
-  if (!commitResponse.ok) {
-    notFound();
-  }
-
-  const commitData = await commitResponse.json();
-  console.log('commit data:', commitData);
-
-  // Fetch basic repo info for the header
-  const repoResponse = await projects.getProject(params.username, params.repo);
-  const repoData = await repoResponse.json();
+  const { creator, name } = project.repository;
 
   return (
-    <RepositoryLayout repoData={repoData}>
-      <div className="container py-8">
-        <CommitDetails
-          commit={commitData.commit}
-          changes={commitData.changes}
-          repo={repo}
-          username={username}
-          permissions={repoData.permissions}
-        />
-      </div>
+    <RepositoryLayout repoData={project}>
+      <main className="container px-4 py-6 sm:px-8">
+        <CommitDetails repo={{ owner: creator.name, name }} commit={commit} changes={changes} />
+      </main>
     </RepositoryLayout>
   );
 }

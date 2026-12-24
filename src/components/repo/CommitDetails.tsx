@@ -1,116 +1,86 @@
-// components/repo/CommitDetails.tsx
-import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
-import { Button } from '@/components/ui/button';
-import { Icons } from '@/components/ui/icons';
-import { Badge } from '@/components/ui/badge';
+import { FolderTree, GitCommitHorizontal } from 'lucide-react';
 import Link from 'next/link';
-import { formatDistanceToNow } from 'date-fns';
+import { UserAvatar } from '@/components/Avatar';
+import { Button } from '@/components/ui/button';
+import type { CommitChange, CommitDetail } from '@/server/commits';
+import { DownloadZip } from './DownloadZip';
 import FileChanges from './FileChanges';
+import { splitMessage } from './history';
+import { commitHref, pathHref, type RepoRef, shortId } from './paths';
+import { PersonLink } from './Person';
+import { RelativeTime } from './RelativeTime';
 
 interface CommitDetailsProps {
-  commit: any;
-  changes: any[];
-  repo: string;
-  username: string;
-  permissions: {
-    read: boolean;
-    write: boolean;
-    admin: boolean;
-  };
+  repo: RepoRef;
+  commit: CommitDetail;
+  changes: CommitChange[];
 }
 
-export function CommitDetails({
-  commit,
-  changes,
-  repo,
-  username,
-  permissions,
-}: CommitDetailsProps) {
-  const stats = changes.reduce(
-    (acc, change) => ({
-      additions: acc.additions + (change.additions || 0),
-      deletions: acc.deletions + (change.deletions || 0),
-      files: acc.files + 1,
-    }),
-    { additions: 0, deletions: 0, files: 0 }
-  );
+export function CommitDetails({ repo, commit, changes }: CommitDetailsProps) {
+  const { title, body } = splitMessage(commit.message);
+  const parent = commit.parent_commit;
 
   return (
-    <div className="border rounded-lg overflow-hidden">
-      <div className="p-6 border-b">
-        <div className="flex items-start gap-4">
-          <Avatar className="h-10 w-10">
-            <AvatarImage src={commit.committer?.avatar} />
-            <AvatarFallback>
-              {commit.committer?.name?.charAt(0) || '?'}
-            </AvatarFallback>
-          </Avatar>
-          <div className="flex-1">
-            <h1 className="text-xl font-semibold">{commit.message}</h1>
-            <div className="mt-2 flex items-center gap-4 text-sm text-muted-foreground">
-              <div className="flex items-center">
-                <span className="font-medium text-foreground">
-                  {commit.committer?.name || 'Unknown'}
-                </span>
-                {commit.committer?.email && (
-                  <span className="ml-1">&lt;{commit.committer.email}&gt;</span>
-                )}
-              </div>
-              <div className="flex items-center">
-                <Icons.calendar className="h-4 w-4 mr-1" />
-                {formatDistanceToNow(new Date(commit.committed_at), { addSuffix: true })}
-              </div>
-            </div>
-          </div>
-          <div className="flex gap-2">
-            <Button variant="outline" size="sm" asChild>
-              <Link href={`/${username}/${repo}/commits`}>
-                Back to history
-              </Link>
-            </Button>
-            {permissions.write && (
-              <Button variant="outline" size="sm" asChild>
-                <Link href={`/${username}/${repo}/commit/${commit.id}/revert`}>
-                  Revert
-                </Link>
-              </Button>
+    <div className="space-y-6">
+      <section aria-label="Commit" className="rounded-lg border bg-card">
+        <div className="flex flex-wrap items-start justify-between gap-3 p-4 sm:flex-nowrap">
+          <div className="min-w-0">
+            <h2 className="text-lg font-semibold leading-snug [overflow-wrap:anywhere]">{title}</h2>
+            {body && (
+              <p className="mt-2 max-h-80 overflow-y-auto whitespace-pre-wrap text-sm text-muted-foreground [overflow-wrap:anywhere]">
+                {body}
+              </p>
             )}
           </div>
-        </div>
-
-        <div className="mt-6 flex gap-6">
-          <div className="flex items-center gap-1">
-            <Badge variant="outline" className="gap-1">
-              <Icons.gitCommit className="h-3 w-3" />
-              {commit.id.substring(0, 7)}
-            </Badge>
-          </div>
-          {commit.parent_commit && (
-            <div className="flex items-center gap-1">
-              <span className="text-muted-foreground text-sm">Parent:</span>
-              <Link
-                href={`/${username}/${repo}/commit/${commit.parent_commit.id}`}
-                className="text-sm text-primary hover:underline font-mono"
-              >
-                {commit.parent_commit.id.substring(0, 7)}
+          <div className="flex shrink-0 flex-wrap gap-2">
+            <Button variant="outline" size="sm" className="shrink-0" asChild>
+              <Link href={pathHref(repo, '', commit.id)}>
+                <FolderTree className="mr-2 h-4 w-4" aria-hidden />
+                Browse files
               </Link>
-            </div>
-          )}
-          <div className="flex items-center gap-1">
-            <span className="text-green-600 text-sm">
-              +{stats.additions}
-            </span>
-            <span className="text-red-600 text-sm">
-              -{stats.deletions}
-            </span>
-            <span className="text-muted-foreground text-sm">
-              in {stats.files} {stats.files === 1 ? 'file' : 'files'}
-            </span>
+            </Button>
+            <DownloadZip repo={repo} commitId={commit.id} variant="outline" size="sm" />
           </div>
         </div>
-      </div>
+        <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2 border-t bg-muted/30 px-4 py-3 text-sm text-muted-foreground">
+          <div className="flex items-center gap-2">
+            <UserAvatar src={commit.committer.avatar} name={commit.committer.name} size={24} />
+            <span>
+              <PersonLink name={commit.committer.name} className="font-medium text-foreground" /> committed{' '}
+              <RelativeTime date={commit.committed_at} />
+            </span>
+          </div>
+          <dl className="flex flex-wrap items-center gap-x-5 gap-y-1">
+            <div className="flex items-center gap-1.5">
+              <dt>Parent</dt>
+              <dd className="font-mono">
+                {parent ? (
+                  <Link
+                    href={commitHref(repo, parent.id)}
+                    title={splitMessage(parent.message).title}
+                    className="text-blue-600 hover:underline dark:text-blue-400"
+                  >
+                    {shortId(parent.id)}
+                  </Link>
+                ) : (
+                  'none'
+                )}
+              </dd>
+            </div>
+            <div className="flex items-center gap-1.5">
+              <dt className="flex items-center gap-1.5">
+                <GitCommitHorizontal className="h-4 w-4" aria-hidden />
+                Commit
+              </dt>
+              <dd className="font-mono text-foreground" title={commit.id}>
+                {shortId(commit.id)}
+              </dd>
+            </div>
+          </dl>
+        </div>
+      </section>
 
-      <FileChanges changes={changes} repo={repo} username={username} commitId={commit.id} />
+      <FileChanges changes={changes} repo={repo} commitId={commit.id} parentId={parent?.id ?? null} />
     </div>
   );
 }

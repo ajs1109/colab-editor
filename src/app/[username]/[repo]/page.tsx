@@ -1,29 +1,5 @@
-// app/[username]/[repo]/page.tsx
-import Content from "./Content";
-import RepositoryLayout from "./repoLayout";
-import { getProject } from "@/utils/supabase/functions/projects";
+import { RepoBrowser } from './RepoBrowser';
 
-export default async function RepositoryPage({
-  params,
-}: {
-  params: { username: string; repo: string };
-}) {
-  let { username, repo } = await params;
-  const repoResponse = await getProject(username, repo);
-  const repoData = await repoResponse.json();
-  console.log('repoData', repoData);
-  if (!repoData.repository) {
-    return <div>Repository not found</div>;
-  }
-
-  return (
-    <RepositoryLayout repoData={repoData}>
-      <Content 
-        files={repoData.files} 
-        permissions={repoData.permissions} 
-        repo={repoData.repository} 
-        username={username}
-      />
-    </RepositoryLayout>
-  );
+export default async function RepositoryPage({ params }: { params: Promise<{ username: string; repo: string }> }) {
+  return <RepoBrowser {...await params} />;
 }

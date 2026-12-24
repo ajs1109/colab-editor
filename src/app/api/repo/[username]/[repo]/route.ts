@@ -1,151 +1,90 @@
-import { createClient } from '@/lib/apiClient';
+// app/api/repo/[username]/[repo]/route.ts
 import { NextResponse } from 'next/server';
+import { validateDescription, validateProjectName } from '@/app/new-project/validation';
+import { openRepo } from '@/server/access';
+import { errorResponse, failure, readObject } from '@/server/api';
+import { repoPath } from '@/utils/projects';
+import { RepoError } from '@/utils/supabase/repo-files';
 
-const supabase = createClient();
+interface Context {
+  params: Promise<{ username: string; repo: string }>;
+}
 
-export async function GET(
-  request: Request,
-  { params }: { params: { username: string; repo: string } }
-) {
-  try {
-    // Get user ID from username
-    const { data: userData, error: userError } = await supabase
-      .from('users')
-      .select('id')
-      .eq('name', params.username)
-      .single();
-    console.log('User Data:', userData, 'Error:', userError);
-    if (userError || !userData) {
-      return NextResponse.json(
-        { error: 'User not found' },
-        { status: 404 }
-      );
-    }
+const DUPLICATE = 'The owner already has a project with this name';
 
-    // Get project/repository
-    const { data: repoData, error: repoError } = await supabase
-      .from('projects')
-      .select(`
-        *,
-        creator:created_by (
-          id,
-          name,
-          email,
-          avatar,
-          description,
-          links
-        )
-      `)
-      .eq('created_by', userData.id)
-      .eq('name', params.repo)
-      .single();
-
-    if (repoError || !repoData) {
-      return NextResponse.json(
-        { error: 'Repository not found' },
-        { status: 404 }
-      );
-    }
-
-    // Get latest commit
-    const { data: commitData, error: commitError } = await supabase
-      .from('commits')
-      .select('*')
-      .eq('project_id', repoData.id)
-      .order('committed_at', { ascending: false })
-      .limit(1)
-      .single();
-
-    if (commitError) {
-      return NextResponse.json(
-        { error: 'Error fetching commit data' },
-        { status: 500 }
-      );
-    }
-
-    // Get file tree for latest commit
-    const { data: fileTreeData, error: fileTreeError } = await supabase
-      .from('file_tree')
-      .select('*')
-      .eq('commit_id', commitData?.id || '')
-      .order('path');
-
-    if (fileTreeError) {
-      return NextResponse.json(
-        { error: 'Error fetching file tree' },
-        { status: 500 }
-      );
-    }
-
-    // Get project members
-    const { data: membersData, error: membersError } = await supabase
-      .from('project_members')
-      .select(`
-        user:users (
-          id,
-          name,
-          avatar,
-          description,
-          links
-        ),
-        role
-      `)
-      .eq('project_id', repoData.id)
-      .eq('invitationStatus', 'accepted');
-
-    if (membersError) {
-      return NextResponse.json(
-        { error: 'Error fetching members' },
-        { status: 500 }
-      );
-    }
-
-    const members = membersData.map(m => ({
-      ...m.user,
-      role: m.role
-    }));
-
-    // Check if current user has permissions
-    const session = await supabase.auth.getSession();
-    let permissions = {
-      read: repoData.is_public,
-      write: false,
-      admin: false
-    };
-
-    if (session.data.session?.user.id) {
-      const currentUserMembership = membersData.find(
-        m => m.user.id === session.data.session?.user.id
-      );
-      
-      if (currentUserMembership) {
-        permissions = {
-          read: true,
-          write: ['write', 'admin'].includes(currentUserMembership.role),
-          admin: currentUserMembership.role === 'admin'
-        };
-      } else if (repoData.created_by === session.data.session?.user.id) {
-        permissions = {
-          read: true,
-          write: true,
-          admin: true
-        };
-      }
-    }
-
-    return NextResponse.json({
-      repository: {
-        ...repoData,
-        members,
-        latest_commit: commitData
-      },
-      files: fileTreeData,
-      permissions
-    });
-  } catch (error) {
-    return NextResponse.json(
-      { error: 'Internal server error' },
-      { status: 500 }
+function parseChanges(body: Record<string, unknown>) {
+  const { name, description, isPublic, closed } = body;
+  if (
+    (name !== undefined && typeof name !== 'string') ||
+    (description !== undefined && typeof description !== 'string') ||
+    (isPublic !== undefined && typeof isPublic !== 'boolean') ||
+    (closed !== undefined && typeof closed !== 'boolean')
+  ) {
+    throw new RepoError(
+      'Expected { name?: string, description?: string, isPublic?: boolean, closed?: boolean }',
+      400
     );
+  }
+  const invalid =
+    (name !== undefined && validateProjectName(name)) ||
+    (description !== undefined && validateDescription(description));
+  if (invalid) throw new RepoError(invalid, 400);
+
+  const changes = {
+    ...(name !== undefined && { name }),
+    ...(description !== undefined && { description: description.trim() }),
+    ...(isPublic !== undefined && { is_public: isPublic }),
+    ...(closed !== undefined && { closed }),
+  };
+  if (!Object.keys(changes).length) throw new RepoError('Nothing to change', 400);
+  return changes;
+}
+
+/** Changes the repository's settings and returns its URL, which a new name changes. */
+export async function PATCH(req: Request, { params }: Context) {
+  try {
+    const { username, repo } = await params;
+    const { supabase, access } = await openRepo(username, repo);
+    if (!access.userId) return errorResponse('You must be signed in', 401);
+    if (!access.permissions.admin) return errorResponse('Only admins can change the settings', 403);
+
+    const { data, error } = await supabase
+      .from('projects')
+      .update({ ...parseChanges(await readObject(req)), updated_at: new Date().toISOString() })
+      .eq('id', access.projectId)
+      .select('name');
+    if (error) {
+      // PT4xx come from the trigger that checks names, 23505 from the unique index.
+      if (error.code === 'PT400') return errorResponse('That project name is not allowed', 400);
+      if (error.code === 'PT409' || error.code === '23505') return errorResponse(DUPLICATE, 409);
+      throw error;
+    }
+    // Row-level security hides rows the caller may not update; that isn't an error.
+    if (!data?.length) return errorResponse('Only admins can change the settings', 403);
+
+    const owner = await supabase.from('users').select('name').eq('id', access.ownerId).maybeSingle();
+    return NextResponse.json({ url: repoPath(owner.data?.name ?? username, data[0].name) });
+  } catch (error) {
+    return failure('change repository settings', error);
+  }
+}
+
+/** Deletes the repository with everything in it. The body has to repeat its name. */
+export async function DELETE(req: Request, { params }: Context) {
+  try {
+    const { username, repo } = await params;
+    const { supabase, access } = await openRepo(username, repo);
+    if (!access.userId) return errorResponse('You must be signed in', 401);
+    if (access.userId !== access.ownerId) return errorResponse('Only the owner can delete this project', 403);
+
+    const { confirm } = await readObject(req);
+    if (confirm !== access.name) return errorResponse('Type the name of the project to confirm', 400);
+
+    const { data, error } = await supabase.from('projects').delete().eq('id', access.projectId).select('id');
+    if (error) throw error;
+    if (!data?.length) return errorResponse('Only the owner can delete this project', 403);
+    return NextResponse.json({ ok: true });
+  } catch (error) {
+    return failure('delete repository', error);
   }
 }

@@ -1,132 +1,77 @@
-// components/repo/FileChanges.tsx
-import { CodeComparison } from "@/components/magicui/code-comparison";
-import { Icons } from "@/components/ui/icons";
-import { Badge } from "@/components/ui/badge";
-import { FileChange } from "@/types";
+'use client';
+
+import { FileX2 } from 'lucide-react';
+import { useCallback, useState } from 'react';
+import type { CommitChange } from '@/server/commits';
+import { FileDiff, type LineCounts, LineCount } from './FileDiff';
+import type { RepoRef } from './paths';
 
 interface FileChangesProps {
-  changes: FileChange[];
-  repo: string;
-  username: string;
+  repo: RepoRef;
+  changes: CommitChange[];
   commitId: string;
+  parentId: string | null;
 }
 
-const ChangeTypeIcons = {
-  added: <Icons.plus className="h-4 w-4 text-green-600" />,
-  modified: <Icons.pencil className="h-4 w-4 text-yellow-600" />,
-  deleted: <Icons.trash className="h-4 w-4 text-red-600" />,
-  renamed: <Icons.arrowRight className="h-4 w-4 text-blue-600" />,
-};
-
-const ChangeTypeBadges = {
-  added: 'bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-200',
-  modified: 'bg-yellow-100 text-yellow-800 dark:bg-yellow-900 dark:text-yellow-200',
-  deleted: 'bg-red-100 text-red-800 dark:bg-red-900 dark:text-red-200',
-  renamed: 'bg-blue-100 text-blue-800 dark:bg-blue-900 dark:text-blue-200',
-};
-
-export default function FileChanges({ changes, repo, username, commitId }: FileChangesProps) {
-  return (
-    <div className="divide-y divide-border">
-      {changes.map((change) => (
-        <div key={change.id} className="p-4">
-          <div className="flex items-center gap-3 mb-3">
-            {ChangeTypeIcons[change.change_type]}
-            <div className="flex-1 min-w-0">
-              <div className="flex items-center gap-2">
-                <span className="font-medium truncate">
-                  {change.new_path || change.old_path}
-                </span>
-                <Badge 
-                  variant="outline" 
-                  className={`text-xs ${ChangeTypeBadges[change.change_type]}`}
-                >
-                  {change.change_type}
-                </Badge>
-              </div>
-              {change.change_type === 'renamed' && change.old_path && (
-                <div className="text-xs text-muted-foreground mt-1">
-                  Renamed from {change.old_path}
-                </div>
-              )}
-            </div>
-            <div className="flex gap-2 text-sm">
-              {change.additions ? (
-                <span className="text-green-600">+{change.additions}</span>
-              ) : null}
-              {change.deletions ? (
-                <span className="text-red-600">-{change.deletions}</span>
-              ) : null}
-            </div>
-          </div>
-
-          {shouldShowDiff(change) && (
-            <div className="mt-3 border rounded-lg overflow-hidden">
-              <CodeComparison
-                beforeCode={getBeforeCode(change)}
-                afterCode={getAfterCode(change)}
-                language={getFileLanguage(change)}
-                filename={change.new_path || change.old_path || 'file'}
-                lightTheme="github-light"
-                darkTheme="github-dark"
-                highlightColor="rgba(101, 117, 133, 0.16)"
-                //className="text-sm"
-              />
-            </div>
-          )}
-        </div>
-      ))}
-    </div>
+export default function FileChanges({ repo, changes, commitId, parentId }: FileChangesProps) {
+  // The stored counts are estimates; a diff that has been loaded knows better.
+  const [counted, setCounted] = useState<Record<string, LineCounts>>({});
+  const handleCounted = useCallback(
+    (id: string, counts: LineCounts) => setCounted((all) => ({ ...all, [id]: counts })),
+    []
   );
-}
 
-// Helper functions
-function shouldShowDiff(change: FileChange): boolean {
-  return (
-    (change.change_type === 'modified') ||
-    (change.change_type === 'added' && !!change.new_content) ||
-    (change.change_type === 'deleted' && !!change.old_content)
-  );
-}
-
-function getBeforeCode(change: FileChange): string {
-  return change.change_type === 'deleted' 
-    ? change.old_content || '' 
-    : change.change_type === 'modified' 
-      ? change.old_content || '' 
-      : '';
-}
-
-function getAfterCode(change: FileChange): string {
-  return change.change_type === 'added' 
-    ? change.new_content || '' 
-    : change.change_type === 'modified' 
-      ? change.new_content || '' 
-      : '';
-}
-
-function getFileLanguage(change: FileChange): string {
-  const filename = change.new_path || change.old_path;
-  if (!filename) return 'text';
-  
-  const extension = filename.split('.').pop()?.toLowerCase();
-  switch (extension) {
-    case 'js': case 'jsx': return 'javascript';
-    case 'ts': case 'tsx': return 'typescript';
-    case 'py': return 'python';
-    case 'rb': return 'ruby';
-    case 'go': return 'go';
-    case 'java': return 'java';
-    case 'php': return 'php';
-    case 'css': return 'css';
-    case 'scss': case 'sass': return 'scss';
-    case 'less': return 'less';
-    case 'html': return 'html';
-    case 'json': return 'json';
-    case 'yml': case 'yaml': return 'yaml';
-    case 'md': return 'markdown';
-    case 'sh': return 'bash';
-    case 'sql': return 'sql';
-    default: return 'text';
+  if (!changes.length) {
+    return (
+      <div className="flex flex-col items-center gap-3 rounded-lg border border-dashed px-6 py-14 text-center text-sm text-muted-foreground">
+        <FileX2 className="h-8 w-8" aria-hidden />
+        <p>This commit changed no files. It may have added or removed an empty folder.</p>
+      </div>
+    );
   }
+
+  const countsOf = (change: CommitChange): LineCounts => counted[change.id] ?? change;
+  const total = changes.reduce(
+    (sum, change) => ({
+      additions: sum.additions + countsOf(change).additions,
+      deletions: sum.deletions + countsOf(change).deletions,
+    }),
+    { additions: 0, deletions: 0 }
+  );
+
+  return (
+    <section aria-label="Changed files" className="space-y-4">
+      <details className="group rounded-lg border bg-card text-sm" open={changes.length > 1 && changes.length <= 10}>
+        <summary className="cursor-pointer select-none px-4 py-3">
+          <span className="font-medium">
+            {changes.length} {changes.length === 1 ? 'file' : 'files'} changed
+          </span>
+          <LineCount counts={total} className="ml-3" />
+        </summary>
+        <ul className="list-none max-h-72 overflow-y-auto border-t py-1">
+          {changes.map((change, i) => (
+            <li key={change.id}>
+              <a href={`#file-${i + 1}`} className="flex items-center gap-3 px-4 py-1.5 hover:bg-muted/50">
+                <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">{change.new_path ?? change.old_path}</span>
+                <LineCount counts={countsOf(change)} className="text-xs" />
+              </a>
+            </li>
+          ))}
+        </ul>
+      </details>
+
+      {changes.map((change, i) => (
+        <FileDiff
+          key={change.id}
+          id={`file-${i + 1}`}
+          repo={repo}
+          change={change}
+          counts={countsOf(change)}
+          commitId={commitId}
+          parentId={parentId}
+          onCounted={handleCounted}
+        />
+      ))}
+    </section>
+  );
 }

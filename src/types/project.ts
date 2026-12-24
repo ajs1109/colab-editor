@@ -62,6 +62,7 @@ export interface File {
   type: 'file' | 'dir';
   content?: string;
   size?: number;
-  extension?: string;
+  extension?: string | null;
+  blob_sha?: string | null;
   is_directory: boolean;
 }
