@@ -78,4 +78,32 @@ begin
 end
 $$;
 
+-- realtime and storage stubs.
+do $$
+begin
+  perform set_config('realtime.topic', 'repo:abc', true);
+  if realtime.topic() is distinct from 'repo:abc' then
+    raise exception 'realtime.topic() returned %', realtime.topic();
+  end if;
+  perform realtime.send('{"a":1}'::jsonb, 'commit-created', 'repo:abc');
+  if not exists (select 1 from realtime.messages where topic = 'repo:abc' and private) then
+    raise exception 'realtime.send did not record the message';
+  end if;
+  if storage.foldername('u1/pics/a.png') is distinct from array['u1', 'pics'] then
+    raise exception 'storage.foldername returned %', storage.foldername('u1/pics/a.png');
+  end if;
+end
+$$;
+
+-- With no policies, realtime.messages must be closed to users.
+select tests.login_as('11111111-1111-1111-1111-111111111111');
+do $$
+begin
+  if exists (select 1 from realtime.messages) then
+    raise exception 'realtime.messages should be hidden by RLS';
+  end if;
+end
+$$;
+select tests.logout();
+
 rollback;

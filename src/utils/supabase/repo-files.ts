@@ -215,6 +215,27 @@ export async function getFileAtLatestCommit(
   return files.find((file) => file.path === target && file.type === 'file') ?? null;
 }
 
+/** Loads file contents by hash. Hashes that don't exist (or aren't readable) are left out. */
+export async function getBlobContents(
+  supabase: SupabaseClient,
+  projectId: string,
+  shas: (string | null | undefined)[]
+): Promise<Map<string, string>> {
+  const wanted = Array.from(new Set(shas.filter((sha): sha is string => !!sha)));
+  const contents = new Map<string, string>();
+  // Small chunks keep the request URL short: each hash is 64 characters.
+  for (let i = 0; i < wanted.length; i += 50) {
+    const { data, error } = await supabase
+      .from('blobs')
+      .select('sha256, content')
+      .eq('project_id', projectId)
+      .in('sha256', wanted.slice(i, i + 50));
+    if (error) throw new RepoError(error.message, 500);
+    for (const blob of data || []) contents.set(blob.sha256, blob.content);
+  }
+  return contents;
+}
+
 type TreeRow = {
   project_id: string;
   commit_id: string;

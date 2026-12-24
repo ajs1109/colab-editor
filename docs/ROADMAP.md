@@ -33,12 +33,15 @@ A new user can, on the deployed site, with no manual DB edits:
 ### Out of scope for v1.0 (explicitly cut)
 
 Branches, pull requests, issues, built-in terminal, "time-travel debugging" (the landing
-page claims these; T25 removes the claims). The leftover task-board code (tasks,
+page claims these; T19 removes the claims). The leftover task-board code (tasks,
 labels, statuses, priorities, sizes, activities, comments) is deleted, not finished.
 
 ---
 
 ## 2. Target design
+
+> Revised Dec 24, 2026 after an architecture review. For Wave 1 details (permissions, RPC
+> signatures, names, limits) `docs/wave1-contract.md` is authoritative.
 
 ### 2.1 Frontend (Next.js 15 App Router)
 
@@ -79,12 +82,11 @@ Rules:
 | `PATCH /api/repo/[u]/[r]` | Rename / description / visibility / close / reopen (admin) |
 | `DELETE /api/repo/[u]/[r]` | Delete (owner) |
 | `POST /api/repo/[u]/[r]/commits` | Commit changes; body gains `baseCommitId` for conflict detection (exists) |
-| `GET /api/repo/[u]/[r]/files?commit=` | File list at commit (for editor sidebar) |
+| `GET /api/repo/[u]/[r]/files?path=&commit=` | One file with content (T06); without `path`, the file list |
 | `POST /api/repo/[u]/[r]/members` | Invite by username or email (admin); sends email |
 | `PATCH/DELETE /api/repo/[u]/[r]/members/[userId]` | Change role / remove (admin) |
 | `POST /api/invites/[projectId]` | Accept or decline (invitee) |
 | `PATCH /api/profile` | Update profile; username change validated + unique |
-| `POST /api/repo/[u]/[r]/run` *(optional, T16)* | Server-side proxy to code runner, rate-limited |
 
 ### 2.3 Database (Postgres / Supabase)
 
@@ -92,45 +94,30 @@ Migrations live in `supabase/migrations/` and are the **only** schema source.
 `src/supabase/definitions.sql` and `schema*.json/md` are deleted once 0000 exists.
 
 ```
-users            id (=auth.users.id) PK, name citext UNIQUE (^[a-z0-9_-]{3,20}$), email,
-                 avatar, description, links jsonb, provider, created_at, updated_at
-projects         id PK, name (^[a-zA-Z0-9._-]{1,100}$), description, is_public bool,
-                 closed bool, created_by → users, created_at, updated_at
-                 UNIQUE (created_by, lower(name))
-project_members  id PK, project_id → projects, user_id → users NULL, invited_email NULL,
-                 role ('read'|'write'|'admin'), "invitationStatus" ('invited'|'accepted'|'declined'),
-                 invited_by, invited_at, joined_at   UNIQUE (project_id, user_id)
-commits          id, project_id, message, committer_id, parent_commit_id, committed_at
-file_tree        id, project_id, commit_id, path, name, type, content, size, extension,
-                 mime_type, is_deleted, storage_path NULL   UNIQUE (path, commit_id)
-file_changes     id, commit_id, file_id, change_type, old/new path, old/new content,
+users            id (=auth.users.id) PK, name UNIQUE (^[a-z0-9_-]{3,20}$, not reserved), email
+                 (never readable through the API), avatar, description, links, provider
+projects         id PK, name, description, is_public, closed, created_by → users,
+                 head_commit_id → commits      UNIQUE (created_by, lower(name))
+project_members  id PK, project_id, user_id NULL, invited_email NULL (T12), role
+                 ('read'|'write'|'admin'), "invitationStatus" ('invited'|'accepted'|'declined'),
+                 invited_by (T12), invited_at, joined_at   UNIQUE (project_id, user_id)
+commits          id, project_id, seq (1,2,3… per project), message, committer_id,
+                 parent_commit_id, committed_at            UNIQUE (project_id, seq)
+file_tree        id, project_id, commit_id, commit_seq, path, name, type, blob_sha, size,
+                 extension, mime_type, is_deleted          UNIQUE (path, commit_id)
+file_changes     id, commit_id, file_id, change_type, old/new path, old/new blob_sha,
                  additions, deletions
+blobs            (project_id, sha256) PK, size, content    -- each distinct text stored once
+collab_docs      one shared draft per open file: generation, base commit/blob, snapshot, dirty (T26)
+collab_updates   append-only log of live edits since the snapshot (T26)
 ```
 
-SQL helpers (`security definer`, `stable`, `set search_path = public`):
-`is_project_member(project_id, min_role)`, `can_read_project(project_id)` (public or member
-or owner), `can_write_project(project_id)`.
-
-RLS policies (enable on every table):
-- `users`: select public columns to everyone via a `public_profiles` view (no email);
-  update own row only.
-- `projects`: select if `can_read_project`; insert where `created_by = auth.uid()`;
-  update if admin; delete if owner.
-- `project_members`: select if member of that project or the invitee; writes only
-  through API (admin) — policy allows admin insert/update/delete, invitee may update own
-  row's status.
-- `commits`, `file_tree`, `file_changes`: select if `can_read_project`; insert if
-  `can_write_project`; **no update/delete** (history is append-only).
-
-RPCs:
-- `create_project(name, description, is_public, readme)` → creates project, owner
-  membership (role admin), initial commit, README.md row; atomic.
-- `create_commit(project_id, message, parent_id, tree_rows jsonb, change_rows jsonb)` →
-  atomic insert; rejects if `parent_id` is not the current head (conflict → 409).
-- `files_at_commit(project_id, commit_id)` → `DISTINCT ON (path)` query replacing the
-  JS reduction in `getFilesAtCommit` (keeps the same output shape).
-- Trigger on `auth.users` insert → creates `public.users` row (replaces the fragile
-  `captureUserDetails`).
+- **History is written only by `security definer` RPCs** (`create_project`, `create_commit`), so
+  author, time and parent cannot be forged. `create_commit` locks the project row and rejects a
+  stale parent with 409.
+- Column privileges stop admins changing `created_by`, invitees changing their role, and anyone
+  reading other people's email.
+- `files_at_commit` returns names only; `file_at_commit` returns one file's content.
 
 ### 2.4 Storage
 
@@ -141,12 +128,17 @@ RPCs:
 
 ### 2.5 Realtime
 
-- Channel per file: `file:{projectId}:{path}` (exists, `useCollaboration`).
-- v1.0 upgrade (T13): Yjs document per file synced over Supabase broadcast
-  (`y-monaco` binding, state-vector handshake on join) so concurrent edits always
-  converge. Presence stays as is.
-- Channel per repo: `repo:{projectId}` broadcasting `commit-created` so open explorers
-  and editors refresh and the editor can warn "file changed upstream".
+- **Postgres is the source of truth for unsaved work**; Supabase broadcast only carries it live.
+  A Yjs doc per file survives everyone leaving (T26).
+- Private channels `doc:<project_id>:<doc_id>` and `repo:<project_id>`, authorised by policies on
+  `realtime.messages` using `can_read_project` / `can_write_project`. The owner must turn off
+  "Allow public access" in the Realtime settings, or the policies are not enforced.
+- Cursors go over broadcast (awareness, throttled). Presence only lists who is here: Supabase
+  allows 5 presence calls per client per 30 s.
+- Updates are batched. Free allows 100 messages/s for the whole project, counting every delivery.
+- `create_commit` announces `commit-created` on `repo:<id>` from the database.
+- Access is cached until the JWT refreshes, so a removed member may keep watching for up to an
+  hour. They cannot save: every write is checked. Keep JWT expiry at one hour or less.
 
 ### 2.6 Verification without the hosted Supabase
 
@@ -164,24 +156,33 @@ The repo owner applies migrations to the hosted project and does the final click
 
 ## 3. Timeline
 
-Re-baselined on **Dec 24, 2026** (the original plan assumed an Oct 15 start).
-Estimates assume subagents working in parallel waves and the owner reviewing/merging
-and applying migrations **once a working day**; the owner's review loop, not coding,
-is the bottleneck. Holiday days are not counted.
+Re-planned on **Dec 24, 2026** after the architecture review. Estimates assume subagents working
+in parallel and the owner reviewing/merging and applying migrations **once a working day**;
+that loop, not coding, is the bottleneck. Holiday days are not counted.
 
-| Wave | Status / calendar | Content | Exit criteria |
+| Wave | Calendar | Content | Exit criteria |
 |---|---|---|---|
-| 0 | **Done** (Oct 15) | T00 test harness, T02 CI, T03 dead-code purge | Tests + CI in place |
-| 1 | Dec 24 – Dec 31 | T04 schema + RLS, T05 RPCs, T06 server lockdown, T07 project creation, T08 auth; playground removed | All tables under RLS; creating a repo works end to end |
-| 2 | Jan 4 – Jan 8 | T09–T14: repo page/README, history, settings, members & invites, dashboard, profile/avatars | Definition of done items 1–3, 5–8 |
-| 3 | Jan 11 – Jan 13 | T15 Yjs, T16 conflict-safe saves, T17 multi-file editor | Item 4 |
-| 4 | Jan 14 – Jan 15 | T18 E2E, T19 polish, T20 docs + release | Item 10; v1.0 tagged |
+| 0 | **Done** | T00 test harness, T02 CI, T03 dead-code purge | Tests + CI in place |
+| Pre | **Done** (Dec 24) | T24 dependencies, contract, test stubs | All checks green |
+| 1 | Dec 24 – Jan 1 | A: T04, T07, T08, T15a. B: T05, T06 | Permissions tested, incl. forgery and escalation; creating a repo works end to end; 3-client editing test converges |
+| 2 | Jan 4 – Jan 8 | T09–T14, T26, T15b | Definition of done items 1–3, 5–8; private live channels |
+| 3 | Jan 11 – Jan 15 | T16, T17 (reduced), T28, T29, T30 | Item 4 |
+| 4 | Jan 18 – Jan 22 | T18 + T31 E2E, staging soak with two real people, T19, T20 | Item 10; v1.0 tagged |
 
-**Target: v1.0 on Friday, Jan 15, 2027.** Realistic range Jan 13 – Jan 22.
+**Target: v1.0 on Friday, Jan 22, 2027.** Realistic range Jan 20 – Jan 29.
 
-Decisions taken (Dec 24): drop task-board tables in a separate migration; usernames
-changeable with validation and a warning; Yjs for live editing; delete the code
-playground. Wave 1 interfaces are fixed in `docs/wave1-contract.md`.
+Decisions taken (Dec 24): drop task-board tables in a separate migration; usernames changeable
+with validation and a warning; Yjs for live editing; delete the code playground; store file
+contents once per project; v1.0 moves from Jan 15 to Jan 22 so private repos don't ship with
+open live channels.
+
+### Needed from the owner
+
+- Merge and deploy the Next.js security PR.
+- T01: revoke the leaked keys.
+- Before applying 0002 or later: a schema-only dump of the live database, and a staging project.
+- Before launch: Supabase Free or Pro (Free has no automatic backups); whether deleting an
+  account is blocked while it owns repos (recommended).
 
 ---
 
@@ -221,20 +222,22 @@ modify. Tasks in the same wave with disjoint "Owns" can run in parallel.
 
 ### Wave 1 — Data foundation (P0)
 
+> Wave 1 tasks below are summaries. Scope, ownership and interfaces: `docs/wave1-contract.md`.
+
 **T04 · Schema baseline & RLS migration** · L · Owns: `supabase/migrations/0000_*.sql`,
-`0002_rls.sql`, `supabase/tests/rls_*.sql`, delete `src/supabase/**` · after T00
+`0002_constraints_rls.sql`, `supabase/tests/1x_*`, delete `src/supabase/**` · after T00
 - `0000_baseline.sql`: `create table if not exists` for users, projects (incl.
   `is_public`), project_members — matching the live DB as implied by code.
-- `0002_rls.sql`: constraints from §2.3 (unique username/citext, unique repo name per
-  owner, checks), helper functions, all policies, `public_profiles` view, drop task-board
+- `0002_constraints_rls.sql`: constraints from §2.3, head pointer and `seq`, name rules,
+  helper functions, column privileges, all policies; drop task-board
   tables (guarded, separate migration `0003_drop_taskboard.sql` so the owner can skip it).
 - Tests: anon can read public repo files but not private; non-member can't insert
   commits; writer can; nobody can update/delete history; users can't edit others' rows.
 
-**T05 · Atomic RPCs** · M · Owns: `supabase/migrations/0004_rpcs.sql`,
+**T05 · Atomic RPCs & deduplicated contents** · L · Owns: `supabase/migrations/0004_rpcs.sql`,
 `src/utils/supabase/repo-files.ts`, tests · after T04
-- `create_project`, `create_commit` (with head check → conflict), `files_at_commit`,
-  `auth.users` insert trigger. Switch `repo-files.ts` to call them (same exports).
+- `blobs`, `create_project`, `create_commit` (locks the head → 409 on conflict),
+  `files_at_commit`, `file_at_commit`, size and path limits. Switch `repo-files.ts` to call them (same exports).
 
 **T06 · Lock down server code** · M · Owns: `src/utils/supabase/functions/**`,
 `src/utils/projects.ts`, `src/utils/users.ts`, `src/server/**`, `src/middleware.ts`,
@@ -250,13 +253,12 @@ modify. Tasks in the same wave with disjoint "Owns" can run in parallel.
 - Fix always-fails validation (`NewProjectForm.tsx:152`), uniqueness check
   (`created_by`), redirect to `/${username}/${name}`.
 - Replace Tiptap README field with a Markdown textarea + preview; README becomes a real
-  `README.md` via `create_project` RPC. Remove fake Kanban templates; optional
-  templates: Empty / Node / Python (seed files).
+  `README.md` via `create_project` RPC. Remove fake Kanban templates.
 
 **T08 · Auth & user fixes** · M · Owns: `src/utils/auth.ts`, `src/app/login/**`,
 `src/app/create-account/**`, `src/app/forgot-password/**`, `src/app/auth/**`
 - Remove email-enumeration pre-checks and the impossible `admin.deleteUser`; fix inverted
-  `identities` check; rely on the T05 trigger instead of `captureUserDetails`.
+  `identities` check; add the `auth.users` insert trigger (`0005`) and rely on it instead of `captureUserDetails`.
 
 ### Wave 2 — Product surface (P1)
 
@@ -270,7 +272,7 @@ modify. Tasks in the same wave with disjoint "Owns" can run in parallel.
 **T10 · Commit history & browse-at-commit** · M · Owns: `src/app/[username]/[repo]/commits/**`,
 `commit/**`, `tree/**` (new), `src/components/repo/CommitHistory.tsx`,
 `CommitDetails.tsx`, `FileChanges.tsx`, `src/components/date-range-picker.tsx`
-- Pagination UI; committer & date filters as URL params applied server-side; committer
+- Pagination UI; committer filter as a URL param applied server-side (date filter cut); committer
   links; "Browse files at this commit" route reusing `FileExplorer` read-only.
 
 **T11 · Repo settings** · M · Owns: `src/app/[username]/[repo]/settings/**` (General,
@@ -293,29 +295,47 @@ Danger zone), `src/app/api/repo/[username]/[repo]/route.ts` · after T06
 
 **T14 · Profile, username & avatars** · M · Owns: `src/app/profile/**`, `src/app/u/**`
 (new), `src/components/ProfilePhotoUploader.tsx`, `src/app/api/profile/**`,
-`supabase/migrations/0005_storage.sql`
+`supabase/migrations/0006_storage.sql`
 - `avatars` bucket + policies (§2.4); uploader for every provider; username change via
   API with validation + uniqueness (warn that repo URLs change); fix links-editing bug
   and null-name crash; public profile at `/u/[username]` without email.
 
 ### Wave 3 — Collaboration quality (P1/P2)
 
-**T15 · CRDT collaboration (Yjs)** · L · Owns: `src/hooks/useCollaboration.ts`,
-`src/lib/yjs-supabase-provider.ts` (new), edit page component
-- Yjs doc per file, `y-monaco` binding (dynamic import, client only), provider over
-  Supabase broadcast with sync step 1/2 + update messages and awareness → presence.
-- Done when: a scripted two-client test applying interleaved random edits converges.
+**T15 · CRDT collaboration (Yjs)** · L · split in two
+- **T15a** (Wave 1, no database) · Owns `src/lib/collab/**`: transport interface with an in-memory
+  fake, sync protocol, Monaco binding, property tests. See the contract.
+- **T15b** (Wave 2, after T26) · Owns `src/hooks/useCollaboration.ts`, `EditPage.tsx`:
+  `SupabaseTransport` on private channels, wired into the edit page.
 
-**T16 · Conflict-safe saves** · M · Owns: commit route, `repo-client.ts`, edit page ·
-after T05
-- Editor sends `baseCommitId`; 409 on stale base → dialog: view upstream diff, reload, or
-  save as new commit on top (re-apply buffer). Repo channel `commit-created` updates
-  explorers and editors live.
+**T26 · Durable drafts & private channels** · L · Wave 2 · Owns: `supabase/migrations/0007_collab.sql`,
+`supabase/tests/4x_*`
+- `collab_docs`, `collab_updates`; RPCs `collab_open` (first seed wins), `collab_push` (rejects a
+  stale generation), `collab_compact`; policies on `realtime.messages`; `create_commit` gains
+  `p_docs`, and a commit that would overwrite someone's unsaved live edits returns 409.
 
-**T17 · Multi-file editor layout** · M · Owns: `src/app/[username]/[repo]/edit/**`
-(layout + sidebar only; coordinate with T15/T16 on `EditPage.tsx`) · after T15
-- VS Code-style: file tree sidebar, tabs for open files, create/rename from sidebar,
-  language picked from extension.
+**T16 · Conflict-safe saves** · M · Owns: commit route, `repo-client.ts`, edit page · after T15b, T26
+- "Unsaved" is shared state: the doc's hash differs from its base. Banner: "Uncommitted changes
+  by A and B". No auto-commit.
+- 409 → diff against upstream, then recommit on the new head or discard. Rename or delete of an
+  open file is handled. Commits record co-authors.
+
+**T17 · Multi-file editor layout** · M · Owns: `src/app/[username]/[repo]/edit/**` · after T16
+- File tree sidebar; create/rename from it. Tabs are optional and don't block release.
+
+**T28 · Rate limits** · M · Owns: `supabase/migrations/0008_limits.sql`, `supabase/tests/5x_*`
+- Postgres-based `check_rate` → PT429 on repo creation, commits and invites (invite email is the
+  spam risk). Includes clean-up of old rows. Live-edit limits only if the soak shows a need.
+
+**T29 · Operations** · M · owner + agent
+- Must: nightly backup (or Supabase Pro), migrations through `supabase db push` instead of pasting
+  SQL (first confirm with `supabase migration list` that it accepts `0002_…` names), staging
+  project, live schema dump as a second pass in `db-test.sh`, custom SMTP for auth email.
+- Should: error tracking (check compatibility first), self-hosted Monaco and a CSP.
+
+**T30 · Product gaps** · 3 × S · Should
+- Go to file (Ctrl/Cmd+P), download as zip, "editing now" on the repo page, Monaco diff on commit
+  pages, redirects from old usernames.
 
 ### Wave 4 — Ship (P2)
 
@@ -330,10 +350,13 @@ after T05
 **T20 · Docs & release** · S · Owns: `README.md`, `docs/**`
 - Setup (migrations order, buckets, OAuth), architecture, contributing; tag v1.0.
 
+**T31 · Real-service tests** · M · with T18
+- CI job: `supabase start`, two browsers typing at once, reload, commit. The only automated check
+  of the real Supabase transport. Plus a `files_at_commit` speed budget on a large repo.
+
 ### Stretch (after v1.0)
 
-- **T21 · Code runner** — decide: integrate "Run" into the editor via a rate-limited
-  server proxy (`/api/repo/.../run`), or delete the unlinked `/file/[id]` playground.
+- **T21 · Code runner** — a rate-limited server-side "Run" in the editor.
 - **T22 · Binary files** — `repo-files` bucket, upload/download images in the explorer,
   `file_tree.storage_path`.
 - **T23 · Performance** — paginate file tree for big repos, cache `files_at_commit`.
