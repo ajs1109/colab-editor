@@ -18,9 +18,10 @@ import Link from 'next/link';
 import { auth } from '@/utils/auth';
 import { useToast } from '@/components/ui/use-toast';
 import { getAuthError } from '@/utils/auth-errors';
+import { withNext } from '@/app/auth/flow';
 import { OAuthSignIn } from '@/components/auth/OAuthSignIn';
 
-export function CreateAccountForm() {
+export function CreateAccountForm({ next }: { next: string }) {
   const [isLoading, setIsLoading] = useState(false);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -41,14 +42,21 @@ export function CreateAccountForm() {
 
     try {
       setIsLoading(true);
-      await auth.signUp(email, password);
+      const { redirectTo } = await auth.signUp(email, password, next);
+      if (redirectTo) {
+        router.push(redirectTo);
+        router.refresh();
+        return;
+      }
+      // Same message whether or not the address already had an account.
       toast({
-        title: 'Success',
-        description: 'Please check your email to verify your account.',
+        title: 'Check your email',
+        description:
+          'If this address can be registered, we sent it a confirmation link. If nothing arrives in a few minutes, try again, log in, or reset your password.',
+        duration: 10000,
       });
-      router.push('/login');
+      router.push(withNext('/login', next));
     } catch (error) {
-      console.log(error);
       const { message } = getAuthError(error);
 
       toast({
@@ -73,7 +81,7 @@ export function CreateAccountForm() {
         <CardContent className="grid gap-4">
           <div>
             Already have an account?{' '}
-            <Link href="/login" className="text-blue-500">
+            <Link href={withNext('/login', next)} className="text-blue-500">
               Login
             </Link>
           </div>

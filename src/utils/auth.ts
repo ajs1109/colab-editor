@@ -1,142 +1,97 @@
+import {
+  RESET_PASSWORD_PATH,
+  authNextPath,
+  callbackUrl,
+  postSignInPath,
+} from '@/app/auth/flow';
 import { useAccessStore } from '@/stores/useAccessStore';
 import { supabase } from '../lib/apiClient';
-import { users } from './users';
+import { revealsAccount, revealsAccountOnReset } from './auth-errors';
 
-export type AuthError = {
-  message: string;
-  status?: number;
-};
+// The public.users row is created by a database trigger on auth.users
+// (supabase/migrations/0005_auth_user_trigger.sql), never from here.
+//
+// None of these functions tell the caller whether an email address has an account.
 
 export const auth = {
-  // Email & Password Sign Up
-  async signUp(email: string, password: string) {
-    // Step 1: Check if email already exists in users table
-    const { data: existingUser, error: checkError } = await supabase
-      .from('users')
-      .select('id')
-      .eq('email', email)
-      .single();
-
-    if (existingUser) {
-      throw new Error(
-        'This email is already registered. Try signing in instead.'
-      );
-    }
-
-    if (checkError && checkError.code !== 'PGRST116') {
-      // PGRST116 means no rows returned
-      throw checkError;
-    }
-
-    // Step 2: Try to sign up the user
-    const { data, error: signUpError } = await supabase.auth.signUp({
-      email,
+  /**
+   * Email & password sign-up. `redirectTo` is null when the user has to confirm
+   * their email first, which is also the answer for an address that is already
+   * registered. (Supabase reports those as a user with an empty `identities` list,
+   * or as an error; neither may be shown.)
+   */
+  async signUp(
+    email: string,
+    password: string,
+    next?: string
+  ): Promise<{ redirectTo: string | null }> {
+    const nextPath = authNextPath(next);
+    const { data, error } = await supabase.auth.signUp({
+      email: email.trim(),
       password,
-      options: {
-        emailRedirectTo: `${location.origin}/auth/callback`,
-      },
+      options: { emailRedirectTo: callbackUrl(location.origin, nextPath) },
     });
 
-    // If signup fails
-    if (signUpError) {
-      throw signUpError;
+    if (error) {
+      if (revealsAccount(error)) return { redirectTo: null };
+      throw error;
     }
 
-    // If no user data, something went wrong
-    if (!data.user) {
-      throw new Error('Failed to create user account');
-    }
-
-    // Step 3: Only proceed with profile creation for new signups
-    if (data.user.identities?.length === 0) {
-      try {
-        await users.captureUserDetails(data.user);
-      } catch (profileError) {
-        // If profile creation fails, clean up the auth user
-        await supabase.auth.admin.deleteUser(data.user.id);
-        throw profileError;
-      }
-    }
-
-    return data;
+    // There is only a session when email confirmation is turned off.
+    if (!data.session) return { redirectTo: null };
+    return {
+      redirectTo: await postSignInPath(supabase, data.session.user.id, nextPath),
+    };
   },
 
-  // Email & Password Sign In
-  async signIn(email: string, password: string) {
+  /** Email & password sign-in. */
+  async signIn(
+    email: string,
+    password: string,
+    next?: string
+  ): Promise<{ redirectTo: string }> {
     const { data, error } = await supabase.auth.signInWithPassword({
-      email,
+      email: email.trim(),
       password,
     });
     if (error) throw error;
-
-    if (data.user) {
-      await users.captureUserDetails(data.user);
-    }
-
-    return data;
+    return {
+      redirectTo: await postSignInPath(supabase, data.user.id, authNextPath(next)),
+    };
   },
 
-  // OAuth Sign In (Google, GitHub)
-  async signInWithOAuth(provider: 'github' | 'google', nextUrl?: string) {
+  /** OAuth sign-in (Google, GitHub). Leaves the page. */
+  async signInWithOAuth(provider: 'github' | 'google', next?: string) {
     const { data, error } = await supabase.auth.signInWithOAuth({
       provider,
-      options: {
-        redirectTo: `${location.origin}/auth/callback?next=${encodeURIComponent(nextUrl || '/')}`,
-      },
+      options: { redirectTo: callbackUrl(location.origin, authNextPath(next)) },
     });
     if (error) throw error;
     return data;
   },
 
-  // Sign Out
   async signOut() {
     const { error } = await supabase.auth.signOut();
     useAccessStore.getState().reset();
     if (error) throw { message: error.message, status: error.status };
   },
 
-  // Password Reset Request
-  async resetPasswordRequest(email: string) {
-    // First check if user exists in our users table and uses email provider
-    const { data: user, error: userError } = await supabase
-      .from('users')
-      .select('id, provider')
-      .eq('email', email)
-      .single();
-
-    if (userError && userError.code !== 'PGRST116') {
-      // PGRST116 means no rows returned
-      throw userError;
-    }
-
-    // If user doesn't exist or doesn't use email auth, still return success
-    // This prevents email enumeration attacks
-    if (!user || user.provider !== 'email') {
-      return {
-        success: true,
-        message: 'If an account exists, a password reset link will be sent.',
-      };
-    }
-
-    const resetLink = `${location.origin}/auth/reset-password`;
-    const { data, error } = await supabase.auth.resetPasswordForEmail(email, {
-      redirectTo: resetLink,
+  /** Emails a reset link if the address has an account. Resolves the same way if not. */
+  async resetPasswordRequest(email: string): Promise<void> {
+    const { error } = await supabase.auth.resetPasswordForEmail(email.trim(), {
+      redirectTo: callbackUrl(location.origin, RESET_PASSWORD_PATH),
     });
-
-    if (error) throw error;
-
-    return {
-      success: true,
-      message: 'If an account exists, a password reset link will be sent.',
-    };
+    if (error && !revealsAccountOnReset(error)) throw error;
   },
 
-  // Password Reset
-  async resetPassword(newPassword: string) {
+  /** Sets a new password for the signed-in user (the reset link signs them in). */
+  async resetPassword(newPassword: string): Promise<{ redirectTo: string }> {
     const { data, error } = await supabase.auth.updateUser({
       password: newPassword,
     });
-    if (error) throw { message: error.message, status: error.status };
-    return data;
+    if (error) throw error;
+    return {
+      redirectTo: await postSignInPath(supabase, data.user.id, authNextPath(null)),
+    };
   },
 };
