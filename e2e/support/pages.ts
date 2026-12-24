@@ -1,0 +1,173 @@
+// How to operate each page. When a page changes, this should be the only file to adjust.
+import { expect, type Locator, type Page } from '@playwright/test';
+
+interface Credentials {
+  email: string;
+  password: string;
+}
+
+export const toast = (page: Page, text: string | RegExp) =>
+  page.getByRole('region', { name: /notifications/i }).getByRole('status').filter({ hasText: text });
+
+/**
+ * Opens a page and waits until React has taken it over: what is typed before that is lost.
+ * The header only appears then. Returns the HTTP status.
+ */
+export async function visit(page: Page, path: string): Promise<number | undefined> {
+  const response = await page.goto(path);
+  await expect(page.getByRole('button', { name: 'Toggle theme' })).toBeVisible();
+  return response?.status();
+}
+
+// Accounts ----------------------------------------------------------------------------
+
+export async function signIn(page: Page, { email, password }: Credentials, { from = '/login' } = {}) {
+  await visit(page, from);
+  await submitSignIn(page, { email, password });
+  await expect(page).not.toHaveURL(/\/login/);
+}
+
+export async function submitSignIn(page: Page, { email, password }: Credentials) {
+  await page.getByLabel('Email').fill(email);
+  await page.getByLabel('Password', { exact: true }).fill(password);
+  await page.getByRole('button', { name: 'Sign In', exact: true }).click();
+}
+
+export async function signUp(page: Page, { email, password }: Credentials) {
+  await visit(page, '/create-account');
+  await page.getByLabel('Email').fill(email);
+  await page.getByLabel('Password', { exact: true }).fill(password);
+  await page.getByLabel('Confirm Password').fill(password);
+  await page.getByRole('button', { name: 'Create account' }).click();
+  await expect(toast(page, 'Check your email')).toBeVisible();
+  await expect(page).toHaveURL(/\/login/);
+}
+
+export async function signOut(page: Page) {
+  await page.getByRole('button', { name: 'Open user menu' }).click();
+  await page.getByRole('menuitem', { name: 'Sign out' }).click();
+  await expect(page).toHaveURL(/\/login$/);
+}
+
+export async function chooseUsername(page: Page, username: string) {
+  await expect(page).toHaveURL(/\/profile\/setup/);
+  await page.getByLabel('Username').fill(username);
+  await page.getByRole('button', { name: 'Complete Setup' }).click(); // enabled once it is known to be free
+}
+
+export async function requestPasswordReset(page: Page, email: string) {
+  await visit(page, '/login');
+  await page.getByRole('link', { name: 'Forgot password?' }).click();
+  await expect(page).toHaveURL('/forgot-password');
+  await page.getByLabel('Email').fill(email);
+  await page.getByRole('button', { name: 'Send reset link' }).click();
+  await expect(toast(page, 'Check your email')).toBeVisible();
+  await expect(page).toHaveURL(/\/login/);
+}
+
+export async function setNewPassword(page: Page, password: string) {
+  await page.getByLabel('New Password').fill(password);
+  await page.getByLabel('Confirm Password').fill(password);
+  await page.getByRole('button', { name: 'Reset password' }).click();
+}
+
+// Repositories ------------------------------------------------------------------------
+
+export async function createRepository(
+  page: Page,
+  { name, description, readme, isPublic }: { name: string; description: string; readme: string; isPublic: boolean }
+) {
+  await visit(page, '/new-project');
+  await page.getByLabel('Project name').fill(name);
+  await page.getByLabel(/Short description/).fill(description);
+  await page.getByRole('radio', { name: isPublic ? 'Public' : 'Private' }).check();
+  await page.getByLabel(/README \(optional\)/).fill(readme);
+  await page.getByRole('button', { name: 'Create project' }).click();
+}
+
+export const notFound = (page: Page) => page.getByText('This page could not be found.');
+
+export class RepoPage {
+  constructor(readonly page: Page) {}
+
+  title = (owner: string, name: string) => this.page.getByRole('heading', { name: `${owner} / ${name}` });
+  // An entry of the file list. The text also occurs in the viewer's breadcrumb, so take the first.
+  entry = (name: string) => this.page.getByText(name, { exact: true }).first();
+  /** The text of the opened file. */
+  content = () => this.page.locator('main pre');
+  editLink = () => this.page.getByRole('link', { name: 'Edit', exact: true });
+  newButton = () => this.page.getByRole('button', { name: 'New', exact: true });
+
+  async createFile(name: string) {
+    await this.newButton().click();
+    await this.page.getByRole('menuitem', { name: 'New file' }).click();
+    const dialog = this.page.getByRole('dialog');
+    await dialog.getByRole('textbox').fill(name);
+    await dialog.getByRole('button', { name: 'Create' }).click();
+    await expect(dialog).toBeHidden();
+    await expect(this.entry(name)).toBeVisible();
+  }
+
+  async openFile(name: string) {
+    await this.entry(name).click();
+    await expect(this.content()).toBeVisible();
+  }
+
+  async openHistory() {
+    await this.page.getByRole('link', { name: 'Commits' }).click();
+    await expect(this.page).toHaveURL(/\/commits$/);
+  }
+}
+
+export class EditorPage {
+  constructor(readonly page: Page) {}
+
+  text = () => this.page.locator('.monaco-editor .view-lines');
+  // Monaco hides its input from people but not from assistive technology.
+  private input = (): Locator => this.page.getByRole('textbox', { name: /Editor content/ });
+  commitButton = () => this.page.getByRole('button', { name: 'Commit changes' });
+
+  /** `connected`: also wait until live editing works. */
+  async ready({ connected = true } = {}) {
+    await expect(this.text()).toBeVisible();
+    if (connected) await expect(this.page.getByText(/in this file$/)).toBeVisible();
+  }
+
+  /** Types at the end of the file. */
+  async append(text: string) {
+    await this.input().focus();
+    await this.page.keyboard.press('ControlOrMeta+End');
+    await this.page.keyboard.type(text);
+  }
+
+  async commit(message: string) {
+    await this.page.getByLabel('Commit message').fill(message);
+    await this.commitButton().click();
+    await expect(toast(this.page, 'Changes committed')).toBeVisible();
+    // That may be the toast of an earlier commit; the message is cleared once this one is saved.
+    await expect(this.page.getByLabel('Commit message')).toHaveValue('');
+  }
+}
+
+export class HistoryPage {
+  constructor(readonly page: Page) {}
+
+  commit = (message: string) => this.page.getByText(message, { exact: true });
+
+  async openCommit(message: string) {
+    // The innermost block that has both the message and a link to the commit.
+    const entry = this.page
+      .locator('div', { has: this.commit(message) })
+      .filter({ has: this.page.getByRole('link', { name: /^[0-9a-f]{7}$/ }) })
+      .last();
+    await entry.getByRole('link', { name: /^[0-9a-f]{7}$/ }).click();
+    await expect(this.page.getByRole('heading', { name: message })).toBeVisible();
+  }
+
+  /** On a commit's page: what happened to a file, and text that its diff has to show. */
+  async expectChange({ kind, additions, text }: { kind: string; additions: number; text: string[] }) {
+    await expect(this.page.getByText(kind, { exact: true })).toBeVisible();
+    await expect(this.page.getByText(`+${additions}`, { exact: true }).first()).toBeVisible();
+    for (const line of text) await expect(this.page.getByText(line, { exact: true }).first()).toBeVisible();
+  }
+}
