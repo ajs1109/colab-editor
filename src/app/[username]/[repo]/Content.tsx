@@ -1,14 +1,18 @@
 'use client';
 
-import { Archive, ChevronRight, FilePlus2, FolderSearch, History, Inbox } from 'lucide-react';
+import { Archive, ChevronRight, FilePlus2, FolderSearch, History, Inbox, Search } from 'lucide-react';
 import Link from 'next/link';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { Fragment, type ReactNode, useEffect, useMemo, useRef, useState, useTransition } from 'react';
+import type { Draft, Person } from '@/components/repo/activity';
 import { CommitBar } from '@/components/repo/CommitBar';
+import { DownloadZip } from '@/components/repo/DownloadZip';
 import { FileActionDialog, type FileAction } from '@/components/repo/FileActionDialog';
 import { FileExplorer, followInPage } from '@/components/repo/FileExplorer';
+import { FileFinder, useFileFinderShortcut } from '@/components/repo/FileFinder';
 import { FileViewer } from '@/components/repo/FileViewer';
 import { splitMessage } from '@/components/repo/history';
+import { EditingNow, FileActivity, NewCommits } from '@/components/repo/LiveActivity';
 import {
   cleanPath,
   commitHref,
@@ -19,6 +23,7 @@ import {
   type RepoRef,
   shortId,
 } from '@/components/repo/paths';
+import { useLiveRepository } from '@/components/repo/useLiveRepository';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import type { CommitSummary } from '@/server/commits';
@@ -33,6 +38,12 @@ interface ContentProps {
   atCommit?: { isLatest: boolean };
   canWrite: boolean;
   isClosed: boolean;
+  projectId: string;
+  isSignedIn: boolean;
+  /** Everyone who can edit the files. */
+  writers: Person[];
+  /** Live edits of the latest version that nobody has committed. */
+  drafts: Draft[];
   /** The README of the top folder, rendered. */
   readme: ReactNode;
 }
@@ -43,12 +54,29 @@ interface ContentProps {
  * What is open is in the URL (?path= at the latest version, /tree/<commit>/<path> at a
  * commit). All file names are already here, so moving around only changes the URL.
  */
-export default function Content({ repo, files, commit, atCommit, canWrite, isClosed, readme }: ContentProps) {
+export default function Content({
+  repo,
+  files,
+  commit,
+  atCommit,
+  canWrite,
+  isClosed,
+  projectId,
+  isSignedIn,
+  writers,
+  drafts,
+  readme,
+}: ContentProps) {
   const router = useRouter();
   const pathname = usePathname() ?? '';
   const searchParams = useSearchParams();
   const [action, setAction] = useState<FileAction | null>(null);
   const [isRefreshing, startRefresh] = useTransition();
+  const [isFinding, setIsFinding] = useState(false);
+  const filePaths = useMemo(() => files.filter(({ type }) => type === 'file').map((file) => file.path), [files]);
+  useFileFinderShortcut(() => setIsFinding(true), filePaths.length > 0);
+  const live = useLiveRepository({ projectId, isLive: isSignedIn && !atCommit, files, writers, drafts });
+  const [dismissedSeq, setDismissedSeq] = useState(0);
   const top = useRef<HTMLDivElement>(null);
   // The visitor's own commit, until the files as of it have arrived.
   const [ownCommit, setOwnCommit] = useState<{ id: string; after?: string } | null>(null);
@@ -91,11 +119,24 @@ export default function Content({ repo, files, commit, atCommit, canWrite, isClo
     refresh();
   };
 
+  // Not for the visitor's own commit from here, which the page is already catching up with.
+  const newCommit =
+    live.newest &&
+    live.newest.seq > Math.max(commit?.seq ?? 0, dismissedSeq) &&
+    live.newest.id !== ownCommit?.id &&
+    !atCommit && !action && !isRefreshing
+      ? live.newest
+      : null;
+
+  const fileActivity = location.kind === 'file' && live.activity.get(path);
+
   const explorer = {
     files,
     folder,
     hrefFor,
     onOpen: open,
+    onFind: () => setIsFinding(true),
+    activity: live.activity,
     onAction: canEdit ? setAction : undefined,
     onRefresh: atCommit ? undefined : refresh,
     isRefreshing,
@@ -124,7 +165,12 @@ export default function Content({ repo, files, commit, atCommit, canWrite, isClo
       )}
 
       <div ref={top} tabIndex={-1} className="scroll-mt-20 space-y-4 outline-none">
-        {path && <Breadcrumbs repo={repo} path={path} hrefFor={hrefFor} onOpen={open} />}
+        {path && (
+          <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2">
+            <Breadcrumbs repo={repo} path={path} hrefFor={hrefFor} onOpen={open} />
+            {fileActivity && <FileActivity activity={fileActivity} />}
+          </div>
+        )}
 
         {location.kind === 'missing' ? (
           isRefreshing ? (
@@ -146,6 +192,10 @@ export default function Content({ repo, files, commit, atCommit, canWrite, isClo
           <div className="grid gap-4 lg:grid-cols-[17rem_minmax(0,1fr)] xl:grid-cols-[20rem_minmax(0,1fr)]">
             {/* On small screens the breadcrumbs lead back to the folder. */}
             <FileExplorer {...explorer} selectedPath={path} compact className="hidden self-start lg:block" />
+            <Button variant="outline" size="sm" className="justify-self-start lg:hidden" onClick={() => setIsFinding(true)}>
+              <Search className="mr-1.5 h-4 w-4" aria-hidden />
+              Go to file
+            </Button>
             <FileViewer
               file={location.file}
               repo={repo}
@@ -157,7 +207,17 @@ export default function Content({ repo, files, commit, atCommit, canWrite, isClo
           <>
             {commit && <CommitBar repo={repo} commit={commit} />}
             {files.length ? (
-              <FileExplorer {...explorer} />
+              <FileExplorer
+                {...explorer}
+                tools={
+                  <>
+                    <EditingNow editing={live.editing} onOpen={open} />
+                    {commit && (
+                      <DownloadZip repo={repo} commitId={commit.id} label="responsive" variant="ghost" size="sm" className="h-9 px-2.5" />
+                    )}
+                  </>
+                }
+              />
             ) : (
               <Empty icon={Inbox} title={atCommit ? 'No files at this commit' : 'This repository has no files yet'}>
                 {canEdit ? (
@@ -181,6 +241,19 @@ export default function Content({ repo, files, commit, atCommit, canWrite, isClo
         )}
       </div>
 
+      <div role="status">
+        {newCommit && (
+          <NewCommits by={newCommit.by} onRefresh={refresh} onDismiss={() => setDismissedSeq(newCommit.seq)} />
+        )}
+      </div>
+
+      <FileFinder
+        open={isFinding}
+        onOpenChange={setIsFinding}
+        paths={filePaths}
+        onSelect={open}
+        onSelected={() => top.current?.focus({ preventScroll: true })}
+      />
       <FileActionDialog
         repo={repo}
         action={action}
