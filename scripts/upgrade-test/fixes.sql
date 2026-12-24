@@ -4,6 +4,8 @@
 alter table public.file_tree alter column name type text;
 alter table public.file_tree alter column type type text;
 alter table public.file_tree alter column extension type text;
+alter table public.commits alter column committer_id drop not null, drop constraint commits_committer_id_fkey,
+  add constraint commits_committer_id_fkey foreign key (committer_id) references public.users (id) on delete set null;
 drop function public.handle_new_user() cascade;
 
 update public.users set name = 'ada-2' where id = '00000000-0000-4000-8000-000000000002';

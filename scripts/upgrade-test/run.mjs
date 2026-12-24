@@ -57,7 +57,9 @@ try {
   const admin = await PgClient.connect(db);
   // Supabase lets "postgres" set this parameter; restoring data needs it.
   await admin.query("alter role postgres password 'local'; grant set on parameter session_replication_role to postgres");
-  await admin.query('create database staging template postgres owner postgres'); // a second, empty project
+  // Two more empty projects
+  await admin.query('create database staging template postgres owner postgres');
+  await admin.query('create database recovery template postgres owner postgres');
   admin.end();
 
   const pgEnv = { PGHOST: db.socketDir, PGPORT: String(db.port), PGUSER: 'postgres', PGDATABASE: 'postgres' };
@@ -82,11 +84,12 @@ try {
   await run('mkdir', ['-p', path.join(work, 'supabase/migrations')]);
   const migrations = (await readdir(path.join(REPO, 'supabase/migrations'))).filter((f) => f.endsWith('.sql')).sort();
   for (const file of migrations) await copyFile(path.join(REPO, 'supabase/migrations', file), path.join(work, 'supabase/migrations', file));
-  const cli = (...args) =>
+  const cliOn = (database, ...args) =>
     run(path.join(REPO, 'node_modules/.bin/supabase'), [
       '--agent', 'no', '--workdir', work, ...args,
-      '--db-url', `postgresql://postgres:local@127.0.0.1:${db.port}/postgres?sslmode=disable`,
+      '--db-url', `postgresql://postgres:local@127.0.0.1:${db.port}/${database}?sslmode=disable`,
     ], { SUPABASE_TELEMETRY_DISABLED: '1', DO_NOT_TRACK: '1' });
+  const cli = (...args) => cliOn('postgres', ...args);
 
   step('Old database');
   if (options.schema) {
@@ -108,7 +111,7 @@ try {
     }
     if (report[0].startsWith('STOP')) throw new Error('Fix the lines marked STOP (put the statements in a file and pass --fixes) and run this again.');
   } else {
-    expect(report[0].startsWith('STOP | Result | 9 to fix, 10 to check'), 'finds everything that is wrong with the made-up data', report.join('\n'));
+    expect(report[0].startsWith('STOP | Result | 9 to fix, 11 to check'), 'finds everything that is wrong with the made-up data', report.join('\n'));
 
     const early = await cli('db', 'push', '--yes');
     expect(!early.ok && /file_tree_path_commit_id_key/.test(early.output), 'without fixes, 0001 stops', early.output);
@@ -140,8 +143,10 @@ try {
         from pg_class c where c.relnamespace = 'public'::regnamespace and c.relkind = 'r') t`, database);
   const before = await fingerprint();
   expect(before.length === 32, 'schema and data saved');
+  const restore = (database, schema, data) =>
+    mustRun('restored into an empty project', '-1', '-f', schema, '-c', 'set session_replication_role = replica', '-f', data, database);
   const accounts = 'select count(*) from auth.users';
-  await mustRun('restored into an empty project', '-1', '-f', schemaDump, '-c', 'set session_replication_role = replica', '-f', allData, 'staging');
+  await restore('staging', schemaDump, allData);
   expect((await fingerprint('staging')) === before && (await query(accounts, 'staging')) === (await query(accounts)), 'with the same rows and accounts');
 
   step('Migrations');
@@ -158,6 +163,19 @@ try {
     expect((await query('select count(*) from public.tasks')) === '1', 'the task board is still there');
     await mustRun('checks.sql', '-c', 'begin', '-f', here('checks.sql'), '-c', 'rollback');
   }
+
+  step('A backup of the new version, restored into an empty project');
+  await restore('recovery', await dump('schema-new.sql'), await dump('data-new.sql', '--data-only', '--use-copy'));
+  expect((await fingerprint('recovery')) === (await fingerprint()), 'with the same rows');
+  // Triggers on auth.users and policies in "storage" and "realtime" are not in the dump.
+  await cliOn('recovery', 'migration', 'repair', '--status', 'applied', '0003');
+  const repeated = await cliOn('recovery', 'db', 'push', '--yes', '--include-all');
+  expect(repeated.ok, 'running all migrations again adds what a dump leaves out', repeated.output);
+  expect((await fingerprint('recovery')) === (await fingerprint()), 'and changes no rows');
+  const outside = `select count(*) filter (where tgname = 'zz_create_public_user') || ' ' ||
+    (select count(*) from pg_policies where schemaname in ('storage', 'realtime') and policyname like 'colab%') from pg_trigger`;
+  expect((await query(outside, 'recovery')) === (await query(outside)) && !(await query(outside)).startsWith('0'), 'sign-up trigger and channel policies are back');
+  if (!options.schema) await mustRun('checks.sql', '-c', 'begin', '-f', here('checks.sql'), '-c', 'rollback', 'recovery');
 
   step('The way back');
   await mustRun('schema "public" replaced by the backup', '-1', '-f', path.join(REPO, 'scripts/reset-public.sql'),

@@ -137,8 +137,8 @@ structure (ord, level, topic, found, advice) as (
 
   -- 0000 and 0001 can simply run again.
   union all
-  select 3, 'STOP', 'Migration applied but not recorded', m.version,
-         format('supabase db push would run it again: supabase migration repair --status applied %s', m.version)
+  select 3, 'CHECK', 'Migration applied but not recorded', m.version,
+         format('supabase db push runs it again. That is harmless if it also runs all later ones again. To skip it: supabase migration repair --status applied %s', m.version)
     from migrations m where m.is_applied and m.version >= '0002' and not exists (select 1 from history h where h.version = m.version)
 
   union all
@@ -244,6 +244,23 @@ structure (ord, level, topic, found, advice) as (
      and not (con.contype = 'c' and c.relname = 'project_members'
               and (select array_agg(a.attname::text) from pg_attribute a where a.attrelid = c.oid and a.attnum = any (con.conkey))
                   in (array['role'], array['invitationStatus'])) -- 0002 removes these
+
+  -- Between the core tables, except that deleting a commit's parent is never done on its own.
+  union all
+  select 15, 'CHECK', 'Prevents deleting an account or a project',
+         format('%s on public.%I: %s%s', con.conname, c.relname, pg_get_constraintdef(con.oid),
+                case when a.attname = 'committer_id' and a.attnotnull then ', and the column is required' else '' end),
+         case when a.attname = 'committer_id'
+              then format('An account with commits can''t be deleted. To allow it, keeping the commits: alter table public.commits alter column committer_id drop not null, drop constraint %1$I, add constraint %1$I foreign key (committer_id) references public.users (id) on delete set null;', con.conname)
+              else format('Deleting fails while there are such rows. To delete them along: alter table public.%1$I drop constraint %2$I, add constraint %2$I foreign key (%3$I) references %4$s (id) on delete cascade;',
+                          c.relname, con.conname, a.attname, con.confrelid::regclass) end
+    from pg_constraint con
+    join pg_class c on c.oid = con.conrelid
+    join pg_attribute a on a.attrelid = c.oid and a.attnum = con.conkey[1]
+   cross join known k
+   where con.contype = 'f' and c.relnamespace = 'public'::regnamespace and c.relname = any (k.core_tables)
+     and con.confrelid in (to_regclass('auth.users'), to_regclass('public.users'), to_regclass('public.projects'))
+     and (con.confdeltype in ('a', 'r') or a.attname = 'committer_id' and a.attnotnull)
 
   union all
   select 16, 'CHECK', 'View that visitors can read', format('public.%I', c.relname),

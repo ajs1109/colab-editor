@@ -55,6 +55,15 @@ begin
   assert public.project_role(site) = 'write', 'old membership';
   reset role;
 
+  -- Deleting an account keeps its commits in projects of others
+  delete from auth.users where id = john;
+  assert (select count(*) from public.commits where project_id = site) = 4, 'commits outlive their author';
+  perform pg_temp.act_as(ada);
+  set local role authenticated;
+  delete from public.projects where id = site;
+  assert not exists (select 1 from public.projects where id = site), 'the owner can delete a project';
+  reset role;
+
   -- Sign-up, with the kind of metadata that Google and GitHub send
   insert into auth.users (id, email, raw_user_meta_data, raw_app_meta_data)
   values ('00000000-0000-4000-8000-0000000000ff', 'new@example.test', '{"full_name": "New Person"}', '{"provider": "google"}');
