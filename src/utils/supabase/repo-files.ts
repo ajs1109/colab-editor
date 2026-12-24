@@ -3,7 +3,8 @@
 // Every commit stores a file_tree row only for the paths it touched. The state of
 // a project at a commit is the newest row for each path at or before that commit;
 // rows with is_deleted = true are tombstones. Contents live in blobs, keyed by hash.
-// All writes and tree reads go through the functions in supabase/migrations/0004_rpcs.sql.
+// All writes and tree reads go through the functions in supabase/migrations/0004_rpcs.sql
+// and 0007_collab.sql.
 //
 // Deliberately NOT a "use server" module: these functions must not be callable as
 // server actions from the browser. Call them from route handlers and server components.
@@ -27,9 +28,34 @@ export type RepoChange =
   | { action: 'delete'; path: string }
   | { action: 'rename'; path: string; newPath: string };
 
+/** A live draft whose text up to log entry `seq` is what the commit contains. */
+export interface CommittedDraft {
+  path: string;
+  generation: number;
+  seq: number;
+}
+
+/**
+ * Why a commit was refused with status 409. Other conflicts, such as creating a file that
+ * already exists, have no code.
+ * - `stale_parent`: someone else committed since `baseCommitId`
+ * - `live_edits`: `paths` have live edits that this commit would throw away
+ * - `stale_generation`: the listed live drafts of `paths` have ended
+ */
+export type CommitConflict = 'stale_parent' | 'live_edits' | 'stale_generation';
+
 export class RepoError extends Error {
-  constructor(message: string, public status: number, options?: ErrorOptions) {
+  readonly code?: CommitConflict;
+  readonly paths?: string[];
+
+  constructor(
+    message: string,
+    public status: number,
+    { code, paths, ...options }: ErrorOptions & { code?: CommitConflict; paths?: string[] } = {}
+  ) {
     super(message, options);
+    this.code = code;
+    this.paths = paths;
   }
 }
 
@@ -41,6 +67,37 @@ function databaseError(error: { code?: string; message: string }): RepoError {
   return status
     ? new RepoError(error.message, Number(status))
     : new RepoError('Internal server error', 500, { cause: error });
+}
+
+// The conflicts that create_commit reports, by its message. Its detail has the paths as JSON.
+function commitError(error: { code?: string; message: string; details?: string | null }): RepoError {
+  if (error.code !== 'PT409') return databaseError(error);
+  const paths = parsePaths(error.details);
+  switch (error.message) {
+    case 'file has unsaved live edits':
+      return new RepoError('Someone has live edits in these files that are not in this commit.', 409, {
+        code: 'live_edits',
+        paths,
+      });
+    case 'stale generation':
+      return new RepoError('The live draft was reset by another commit. Reload and try again.', 409, {
+        code: 'stale_generation',
+        paths,
+      });
+    default:
+      return new RepoError('The repository has changed since you loaded it. Reload and try again.', 409, {
+        code: 'stale_parent',
+      });
+  }
+}
+
+function parsePaths(details: string | null | undefined): string[] {
+  try {
+    const paths = JSON.parse(details ?? '');
+    return Array.isArray(paths) ? paths.map(String) : [];
+  } catch {
+    return [];
+  }
 }
 
 const PAGE_SIZE = 1000;
@@ -421,6 +478,10 @@ async function countChanges(supabase: SupabaseClient, projectId: string, changes
  * Applies `changes` on top of `baseCommitId` (default: the latest commit) and records them
  * as a new commit by the signed-in user. Returns the new commit id. Fails with status 409
  * if the base is no longer the latest commit, also when that happens while this runs.
+ *
+ * `docs` lists the live drafts that this commit saves; they stay open for more editing.
+ * Drafts of other changed files end. If that would throw away live edits, the commit fails
+ * with status 409 unless `force` is set.
  */
 export async function createCommit(
   supabase: SupabaseClient,
@@ -429,7 +490,16 @@ export async function createCommit(
     message,
     changes,
     baseCommitId,
-  }: { projectId: string; message: string; changes: RepoChange[]; baseCommitId?: string }
+    docs = [],
+    force = false,
+  }: {
+    projectId: string;
+    message: string;
+    changes: RepoChange[];
+    baseCommitId?: string;
+    docs?: CommittedDraft[];
+    force?: boolean;
+  }
 ): Promise<string> {
   checkInput(message, changes);
 
@@ -454,12 +524,9 @@ export async function createCommit(
     p_parent_commit_id: parentId,
     p_tree: tree,
     p_changes: await countChanges(supabase, projectId, changed),
+    p_docs: docs.length ? docs.map(({ path, generation, seq }) => ({ path: checkedPath(path), generation, seq })) : null,
+    p_force: force,
   });
-  if (error) {
-    if (error.code === 'PT409') {
-      throw new RepoError('The repository has changed since you loaded it. Reload and try again.', 409);
-    }
-    throw databaseError(error);
-  }
+  if (error) throw commitError(error);
   return data;
 }
