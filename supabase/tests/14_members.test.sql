@@ -2,30 +2,41 @@
 begin;
 \ir 10_fixtures.sql
 
--- An invitee can't accept or promote themself with a plain update. They do see
--- their own row, so zero rows means the update policy stopped it.
+-- An invitee can't promote themself with a plain update. They do see their own row, so
+-- zero rows means the update policy stopped it.
 select tests.login_as('00000000-0000-0000-0000-0000000000a5');
 select tests.expect_rows('select 1 from public.project_members where user_id = auth.uid()', 1);
 select tests.expect_rows('update public.project_members set role = ''admin'' where user_id = auth.uid()', 0);
-select tests.expect_rows('update public.project_members set "invitationStatus" = ''accepted'' where user_id = auth.uid()', 0);
 -- Neither can accepted members below admin, or someone who declined an admin role.
 select tests.login_as('00000000-0000-0000-0000-0000000000a3');
 select tests.expect_rows('update public.project_members set role = ''admin''', 0);
 select tests.expect_rows('delete from public.project_members where user_id <> auth.uid()', 0);
 select tests.login_as('00000000-0000-0000-0000-0000000000a6');
-select tests.expect_rows('update public.project_members set "invitationStatus" = ''accepted''', 0);
+select tests.expect_rows('update public.project_members set role = ''admin''', 0);
 
--- Only admins add people.
+-- Nobody, admins and owners included, adds rows or changes anything but the role directly.
 do $$
 declare
   who text;
 begin
-  foreach who in array array['a3', 'a4', 'a5', 'a6', 'a7'] loop
+  foreach who in array array['a1', 'a2', 'a3', 'a4', 'a5', 'a6', 'a7'] loop
     perform tests.login_as(('00000000-0000-0000-0000-0000000000' || who)::uuid);
-    perform tests.expect_error(
+    perform tests.expect_error(q, '42501', 'permission denied for table project_members') from unnest(array[
       'insert into public.project_members (project_id, user_id, role, "invitationStatus")
        values (''00000000-0000-0000-0000-0000000000b2'', auth.uid(), ''admin'', ''invited'')',
-      '42501', 'violates row-level security policy');
+      'insert into public.project_members (project_id, user_id, role, "invitationStatus")
+       values (''00000000-0000-0000-0000-0000000000b1'', ''00000000-0000-0000-0000-0000000000a7'', ''read'', ''accepted'')',
+      -- Upserts need the same right.
+      'insert into public.project_members (project_id, user_id, role, "invitationStatus")
+       values (''00000000-0000-0000-0000-0000000000b1'', ''00000000-0000-0000-0000-0000000000a5'', ''read'', ''invited'')
+       on conflict (project_id, user_id) do update set role = ''admin''',
+      'update public.project_members set "invitationStatus" = ''accepted''',
+      'update public.project_members set user_id = auth.uid()',
+      'update public.project_members set project_id = ''00000000-0000-0000-0000-0000000000b2''',
+      'update public.project_members set invited_email = ''x@example.com''',
+      'update public.project_members set invited_by = auth.uid()',
+      'update public.project_members set joined_at = now()'
+    ]) q;
   end loop;
 end
 $$;
@@ -34,7 +45,12 @@ select tests.expect_error('insert into public.project_members (role) values (''r
 select tests.expect_error('update public.project_members set role = ''admin''', '42501', 'permission denied for table project_members');
 select tests.expect_error('delete from public.project_members', '42501', 'permission denied for table project_members');
 
--- Admins and owners can invite, but not add someone who hasn't agreed.
+-- Second line of defence: even if the rights to insert and to update the status came back,
+-- the trigger from 0002 would stop an admin from adding someone who hasn't agreed.
+select tests.logout();
+savepoint with_old_rights;
+grant insert, update on public.project_members to authenticated;
+create policy test_insert on public.project_members for insert to authenticated with check (public.can_admin_project(project_id));
 do $$
 declare
   who text;
@@ -48,30 +64,30 @@ begin
     perform tests.expect_error(
       'update public.project_members set "invitationStatus" = ''accepted'' where user_id = ''' || u || '''', 'PT403', 'only the invited person')
       from unnest(array['00000000-0000-0000-0000-0000000000a5', '00000000-0000-0000-0000-0000000000a6']) u;
-    -- Upserts take the same path.
     perform tests.expect_error(
       'insert into public.project_members (project_id, user_id, role, "invitationStatus")
        values (''00000000-0000-0000-0000-0000000000b1'', ''00000000-0000-0000-0000-0000000000a5'', ''read'', ''invited'')
        on conflict (project_id, user_id) do update set "invitationStatus" = ''accepted''', 'PT403', 'only the invited person');
+    -- A consenting member's row can't be handed to someone else.
+    perform tests.expect_error(
+      'update public.project_members set user_id = ''00000000-0000-0000-0000-0000000000a7'' where user_id = ''00000000-0000-0000-0000-0000000000a4''',
+      'PT403', 'only the invited person');
   end loop;
 end
 $$;
+select tests.logout();
+rollback to savepoint with_old_rights;
+
+-- Admins change roles, of members and of pending invitations, in their own project only.
+insert into public.project_members (project_id, user_id, role, "invitationStatus") values
+  ('00000000-0000-0000-0000-0000000000b2', '00000000-0000-0000-0000-0000000000a4', 'read', 'accepted');
 select tests.login_as('00000000-0000-0000-0000-0000000000a2');
-select tests.expect_rows(
-  'insert into public.project_members (project_id, user_id, role, "invitationStatus", invited_at)
-   values (''00000000-0000-0000-0000-0000000000b1'', ''00000000-0000-0000-0000-0000000000a7'', ''write'', ''invited'', now()) returning id', 1);
--- Changing the role of someone who already accepted is fine.
-select tests.expect_rows('update public.project_members set role = ''write'', "invitationStatus" = ''accepted'' where user_id = ''00000000-0000-0000-0000-0000000000a4''', 1);
--- A consenting member's row can't be handed to someone else.
-select tests.expect_error('update public.project_members set user_id = ''00000000-0000-0000-0000-0000000000a6'' where user_id = ''00000000-0000-0000-0000-0000000000a4''',
-                          '42501', 'permission denied for table project_members');
-select tests.expect_error('update public.project_members set project_id = ''00000000-0000-0000-0000-0000000000b2'' where user_id = ''00000000-0000-0000-0000-0000000000a4''',
-                          '42501', 'permission denied for table project_members');
--- An admin of one project is nobody in another.
-select tests.expect_error(
-  'insert into public.project_members (project_id, user_id, role, "invitationStatus")
-   values (''00000000-0000-0000-0000-0000000000b2'', ''00000000-0000-0000-0000-0000000000a7'', ''read'', ''invited'')',
-  '42501', 'violates row-level security policy');
+select tests.expect_rows('update public.project_members set role = ''write'', updated_at = now() where user_id = ''00000000-0000-0000-0000-0000000000a4''', 1);
+select tests.expect_rows('update public.project_members set role = ''write'' where project_id = ''00000000-0000-0000-0000-0000000000b2''', 0);
+select tests.expect_rows('delete from public.project_members where project_id = ''00000000-0000-0000-0000-0000000000b2''', 0);
+select tests.expect_rows('update public.project_members set role = ''write'' where user_id = ''00000000-0000-0000-0000-0000000000a5''', 1);
+select tests.expect_rows('update public.project_members set role = ''read'' where user_id = ''00000000-0000-0000-0000-0000000000a5''', 1);
+select public.invite_member('00000000-0000-0000-0000-0000000000b1', 'oscar', null, 'write');
 
 -- Accepting: only the pending invitee, only once, and the role stays as offered.
 select tests.login_as('00000000-0000-0000-0000-0000000000a5');

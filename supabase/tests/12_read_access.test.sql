@@ -43,9 +43,10 @@ begin
       perform tests.expect_rows('select 1 from public.commits where project_id = ''00000000-0000-0000-0000-0000000000b1''', 2 * c.can_read::int);
       perform tests.expect_rows('select 1 from public.file_tree where project_id = ''00000000-0000-0000-0000-0000000000b1''', c.can_read::int);
       perform tests.expect_rows('select 1 from public.file_changes where commit_id = ''00000000-0000-0000-0000-0000000000c1''', c.can_read::int);
+      -- Members see who has joined; only admins also see the invited and the declined.
       -- An invited or declined person sees their own membership row and no other.
       perform tests.expect_rows('select 1 from public.project_members',
-        case when c.can_read then 5 when c.who in ('a5', 'a6') then 1 else 0 end);
+        case when c.can_admin then 5 when c.can_read then 3 when c.who in ('a5', 'a6') then 1 else 0 end);
 
       perform tests.expect_rows('select 1 from public.projects where id = ''00000000-0000-0000-0000-0000000000b2''', 1);
       perform tests.expect_rows('select 1 from public.commits where project_id = ''00000000-0000-0000-0000-0000000000b2''', 1);
