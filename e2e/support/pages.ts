@@ -135,10 +135,34 @@ export class EditorPage {
     if (connected) await expect(this.page.getByText(/in this file$/)).toBeVisible();
   }
 
+  /** How the file is doing, e.g. "Draft saved". */
+  status = (text: string | RegExp) => this.page.getByRole('main').getByRole('status').filter({ hasText: text });
+  /** Another person's cursor, which carries their name. */
+  cursors = () => this.page.locator('.monaco-editor [class*="collab-cursor-"]');
+
+  /** Waits until this is the exact text, which Monaco only draws in part. */
+  async expectText(text: string) {
+    await expect.poll(() => this.value()).toBe(text);
+  }
+
+  value = () =>
+    this.page.evaluate(() => (window as any).monaco.editor.getEditors()[0]?.getModel()?.getValue() as string | undefined);
+
+  /** Opens a file and waits until it can be edited, or read. */
+  async open(repo: { path: string }, file: string, { readOnly = false } = {}) {
+    await visit(this.page, `${repo.path}/edit/${file}`);
+    await this.ready();
+    await expect(this.status(readOnly ? 'Read-only' : /Up to date|Draft saved/)).toBeVisible();
+  }
+
   /** Types at the end of the file. */
   async append(text: string) {
+    await this.typeAt('End', text);
+  }
+
+  async typeAt(place: 'Home' | 'End', text: string) {
     await this.input().focus();
-    await this.page.keyboard.press('ControlOrMeta+End');
+    await this.page.keyboard.press(`ControlOrMeta+${place}`);
     await this.page.keyboard.type(text);
   }
 

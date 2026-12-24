@@ -36,6 +36,16 @@ async function stayLocal(context: BrowserContext, problems: string[]) {
   );
 }
 
+/**
+ * Runs `action` without intercepting requests. Needed to test what a page sends while it is
+ * closing: Playwright drops intercepted requests of a page that is gone, `keepalive` or not.
+ */
+export async function withoutInterception(page: Page, problems: string[], action: () => Promise<unknown>) {
+  await page.context().unrouteAll({ behavior: 'wait' });
+  await action();
+  await stayLocal(page.context(), problems);
+}
+
 interface Fixtures {
   /** What went wrong in the browser; the test fails at the end if there is anything. */
   problems: string[];
