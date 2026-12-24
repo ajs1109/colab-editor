@@ -104,6 +104,8 @@ export function CodeEditor({ monaco: { monaco, status }, session, view, projectI
     memory.editor = editor;
     return () => {
       memory.editor = null;
+      // The next model may follow at once, but the focus goes with this one.
+      memory.takeFocus = editor.hasTextFocus();
       // Null if the editor is already gone.
       memory.place = editor.saveViewState() ?? memory.place;
       session?.setEditor(null);

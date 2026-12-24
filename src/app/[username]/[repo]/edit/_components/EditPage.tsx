@@ -18,7 +18,7 @@ import { useFileList, useMonaco, useRepoConnection } from '../_lib/hooks';
 import { editTitle, pathFromEditUrl } from '../_lib/names';
 import { useFileAt, useLeaveGuard } from '../_lib/navigation';
 import type { EditRepo, LoadedFile, LostEdits } from '../_lib/repo-connection';
-import { buildTree, foldersAbove, isWithin, moved } from '../_lib/tree';
+import { buildTree, folderOf, foldersAbove, isWithin, moved, nameOf } from '../_lib/tree';
 import { ChangeDialog, type EntryChange } from './ChangeDialog';
 import type { FileMemory } from './CodeEditor';
 import { FileEditor, NO_STATE } from './FileEditor';
@@ -237,12 +237,14 @@ export default function EditPage({ repo, file, writers }: EditPageProps) {
             <Search className="h-4 w-4" aria-hidden />
           </Button>
 
-          <h1 className="min-w-0 flex-1 basis-40 truncate text-sm" title={path}>
-            <Link href={repoHref(ref)} className="text-muted-foreground hover:text-foreground hover:underline">
+          {/* If there is little room, the name of the file is the last to be shortened. */}
+          <h1 className="flex min-w-0 flex-1 basis-40 whitespace-pre text-sm" title={path}>
+            <Link href={repoHref(ref)} className="min-w-6 shrink-[1000] truncate text-muted-foreground hover:text-foreground hover:underline">
               {owner}/{name}
             </Link>
             <span className="text-muted-foreground"> / </span>
-            <span className="font-semibold">{path}</span>
+            {folderOf(path) && <span className="min-w-0 shrink-[100] truncate font-semibold">{folderOf(path)}/</span>}
+            <span className="max-w-[70%] shrink-0 truncate font-semibold">{nameOf(path)}</span>
           </h1>
           <div ref={setPeopleSlot} className="empty:hidden" />
           <div className="hidden items-center sm:flex" role="group" aria-label="Font size">

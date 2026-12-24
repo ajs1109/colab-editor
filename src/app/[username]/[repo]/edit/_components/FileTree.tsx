@@ -208,6 +208,7 @@ export function FileTree({ handle, tree, open, onToggle, current, activity, href
       <div className="relative" style={{ height: rows.length * rowHeight }}>
         <div
           role="tree"
+          className="h-full"
           aria-label="Files"
           onKeyDown={onKeyDown}
           onFocus={() => (hasFocus.current = true)}

@@ -190,9 +190,11 @@ export class RepoConnection {
    */
   async moveOrDelete(path: string, newPath: string | null, { force = false } = {}): Promise<void> {
     const { username, name, user } = this.repo;
-    const { commitId } = this.files.getView();
+    const { commitId, entries } = this.files.getView();
     let message = newPath === null ? `Delete ${path}` : `Rename ${path} to ${newPath}`;
     const changes: RepoChange[] = [newPath === null ? { action: 'delete', path } : { action: 'rename', path, newPath }];
+    // Old folders can exist only through their files. The server wants something to rename.
+    if (!entries?.some((entry) => entry.path === path)) changes.unshift({ action: 'create', path, type: 'dir' });
     const docs: CommittedDraft[] = [];
     if (newPath !== null) {
       for (const session of Array.from(this.sessions)) {

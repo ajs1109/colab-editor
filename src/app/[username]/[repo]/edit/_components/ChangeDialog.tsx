@@ -39,6 +39,15 @@ export function ChangeDialog({ change, onClose, returnFocus, ...props }: ChangeD
     <Dialog open={!!change} onOpenChange={(open) => !open && !isSaving && onClose()}>
       <DialogContent
         className="max-w-[calc(100vw-2rem)] rounded-lg sm:max-w-lg"
+        onOpenAutoFocus={(event) => {
+          const input = (event.target as HTMLElement).querySelector('input');
+          if (!input) return;
+          event.preventDefault();
+          input.focus();
+          // Up to the extension, as that usually stays.
+          const dot = change?.entry.type === 'file' ? input.value.lastIndexOf('.') : 0;
+          input.setSelectionRange(0, dot > 0 ? dot : input.value.length);
+        }}
         onCloseAutoFocus={(event) => {
           event.preventDefault();
           returnFocus();
@@ -126,13 +135,10 @@ function ChangeForm({
           <Label htmlFor={`${id}-name`}>Name</Label>
           <Input
             id={`${id}-name`}
-            autoFocus
             autoComplete="off"
             autoCapitalize="none"
             spellCheck={false}
             value={name}
-            // Up to the extension, as that usually stays.
-            onFocus={({ target }) => target.setSelectionRange(0, name.lastIndexOf('.') > 0 ? name.lastIndexOf('.') : name.length)}
             onChange={(event) => setName(event.target.value)}
             aria-describedby={error ? `${id}-error` : undefined}
           />
