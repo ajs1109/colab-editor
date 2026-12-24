@@ -1,18 +1,10 @@
-import { createClient } from '@/utils/supabase/server';
-import { users, type IUser } from '@/utils/users';
-import { ProfileForm } from './ProfileForm';
 import { redirect } from 'next/navigation';
+import { getMyProfile } from '@/server/users';
+import { ProfileForm } from './ProfileForm';
 
 export default async function ProfilePage() {
-  const supabase = await createClient();
+  const profile = await getMyProfile();
+  if (!profile) redirect('/profile/setup?next=/profile');
 
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-  if (!user) redirect('/login');
-
-  const userData = await users.getUser(user.id);
-  if (!userData) redirect('/login');
-
-  return <ProfileForm initialData={userData} />;
+  return <ProfileForm initialData={profile} />;
 }

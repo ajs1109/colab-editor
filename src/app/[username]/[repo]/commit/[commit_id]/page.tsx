@@ -1,8 +1,9 @@
-// app/[username]/[repo]/commits/[commit_id]/page.tsx
+// app/[username]/[repo]/commit/[commit_id]/page.tsx
 import { CommitDetails } from '@/components/repo/CommitDetails';
+import { decodeParam, openRepo, orNotFound } from '@/server/access';
+import { getCommit } from '@/server/commits';
+import { getProject } from '@/server/projects';
 import RepositoryLayout from '../../repoLayout';
-import { notFound } from 'next/navigation';
-import { getCommit, getProject } from '@/utils/supabase/functions/projects';
 
 export default async function CommitPage({
   params,
@@ -10,33 +11,21 @@ export default async function CommitPage({
   params: Promise<{ username: string; repo: string; commit_id: string }>;
 }) {
   const { username, repo, commit_id } = await params;
-  // Fetch commit details
-  const commitResponse = await getCommit(
-    username,
-    repo,
-    commit_id
+  const opened = await orNotFound(openRepo(decodeParam(username), decodeParam(repo)));
+  const [project, { commit, changes }] = await orNotFound(
+    Promise.all([getProject(opened), getCommit(opened, commit_id)])
   );
-  
-  if (!commitResponse.ok) {
-    notFound();
-  }
-
-  const commitData = await commitResponse.json();
-
-  // Fetch basic repo info for the header
-  const repoResponse = await getProject(username, repo);
-  const repoData = await repoResponse.json();
-  if (!repoData.repository) notFound();
+  const { repository, permissions } = project;
 
   return (
-    <RepositoryLayout repoData={repoData}>
+    <RepositoryLayout repoData={project}>
       <div className="container py-8">
         <CommitDetails
-          commit={commitData.commit}
-          changes={commitData.changes}
-          repo={repo}
-          username={username}
-          permissions={repoData.permissions}
+          commit={commit}
+          changes={changes}
+          repo={repository.name}
+          username={repository.creator.name}
+          permissions={permissions}
         />
       </div>
     </RepositoryLayout>

@@ -41,27 +41,15 @@ export const useAccessStore = create<AccessState>((set, get) => ({
     } = await supabase.auth.getSession();
     if (!session) return;
 
-    // Get project details
-    const { data: project } = await supabase
-      .from('projects')
-      .select('created_by')
-      .eq('id', projectId)
-      .maybeSingle();
+    // The database's own answer: the owner, or the role of an accepted membership.
+    const { data, error } = await supabase.rpc('project_role', {
+      p_project_id: projectId,
+    });
+    if (error) console.error('Error fetching project role:', error);
 
-    // Get member role
-    const { data: member, error: memberError } = await supabase
-      .from('project_members')
-      .select('role')
-      .eq('project_id', projectId)
-      .eq('user_id', session.user.id)
-      .maybeSingle();
-
-    if (memberError) {
-      console.error('Error fetching member role:', memberError);
-    }
-
-    const isCreator = project?.created_by === session.user.id;
-    const role = isCreator ? 'owner' : member?.role || 'read';
+    // No role: someone reading a public project.
+    const role: Role = data ?? 'read';
+    const isCreator = role === 'owner';
 
     // Define permissions based on role
     const permissions = calculatePermissions(role);

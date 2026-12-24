@@ -56,6 +56,7 @@ export default function Content({
             file={selectedFile}
             repo={repo}
             username={username}
+            commitId={repo.head_commit_id}
             permissions={permissions}
             refreshFiles={refreshFiles}
             onDeleted={() => setSelectedPath(null)}

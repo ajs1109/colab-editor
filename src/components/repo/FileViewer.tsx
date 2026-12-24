@@ -6,11 +6,15 @@ import Link from "next/link";
 import { useState } from "react";
 import { useToast } from "@/components/ui/use-toast";
 import { commitChanges } from "@/lib/repo-client";
+import { useFileContent } from "@/hooks/useFileContent";
+import { Skeleton } from "@/components/ui/skeleton";
 
 interface FileViewerProps {
   file: File;
   repo: { name: string; id: string };
   username: string;
+  /** Commit the file list was read at; the latest one if there is none. */
+  commitId?: string | null;
   permissions: {
     read: boolean;
     write: boolean;
@@ -24,6 +28,7 @@ export function FileViewer({
   file,
   repo,
   username,
+  commitId,
   permissions,
   refreshFiles,
   onDeleted,
@@ -31,7 +36,9 @@ export function FileViewer({
   const [isDeleting, setIsDeleting] = useState(false);
   const { toast } = useToast();
 
-  const content = file.content ?? "";
+  const loaded = useFileContent({ username, repo: repo.name, path: file.path, commitId });
+  const content = loaded.status === "ready" ? loaded.content : "";
+  const isReady = loaded.status === "ready";
   const extension = file.name.split(".").pop() || "text";
   const pathParts = file.path.split("/").filter((p) => p);
   const editHref = `/${username}/${repo.name}/edit/${pathParts.map(encodeURIComponent).join("/")}`;
@@ -88,12 +95,12 @@ export function FileViewer({
 
         {/* File actions */}
         <div className="flex items-center gap-2">
-          <Button variant="ghost" size="sm" className="gap-1" onClick={handleDownload}>
+          <Button variant="ghost" size="sm" className="gap-1" onClick={handleDownload} disabled={!isReady}>
             <Icons.download className="h-4 w-4" />
             Download
           </Button>
 
-          <Button variant="ghost" size="sm" className="gap-1" onClick={handleCopy}>
+          <Button variant="ghost" size="sm" className="gap-1" onClick={handleCopy} disabled={!isReady}>
             <Icons.copy className="h-4 w-4" />
             Copy
           </Button>
@@ -121,18 +128,35 @@ export function FileViewer({
       </div>
 
       <div className="p-0">
-        <SyntaxHighlighter
-          language={extension}
-          showLineNumbers
-          customStyle={{
-            margin: 0,
-            borderRadius: 0,
-            background: "rgba(240, 246, 252, 0.01)",
-            padding: "2rem",
-          }}
-        >
-          {content}
-        </SyntaxHighlighter>
+        {loaded.status === "loading" && (
+          <div className="space-y-2 p-8" role="status" aria-label="Loading file">
+            {["w-1/2", "w-3/4", "w-2/3", "w-1/3"].map((width) => (
+              <Skeleton key={width} className={`h-4 ${width}`} />
+            ))}
+          </div>
+        )}
+        {loaded.status === "error" && (
+          <div className="flex flex-col items-center gap-3 p-8 text-sm" role="alert">
+            <p className="text-muted-foreground">{loaded.message}</p>
+            <Button variant="outline" size="sm" onClick={loaded.retry}>
+              Try again
+            </Button>
+          </div>
+        )}
+        {isReady && (
+          <SyntaxHighlighter
+            language={extension}
+            showLineNumbers
+            customStyle={{
+              margin: 0,
+              borderRadius: 0,
+              background: "rgba(240, 246, 252, 0.01)",
+              padding: "2rem",
+            }}
+          >
+            {content}
+          </SyntaxHighlighter>
+        )}
       </div>
     </div>
   );
