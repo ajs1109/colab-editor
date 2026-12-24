@@ -121,4 +121,17 @@ select tests.expect_rows('select * from before except select name, max from publ
 select tests.expect_rows('select * from before_storage except select * from public.project_storage', 0);
 select tests.expect_rows('select * from pg_policies except select * from before_policies', 0);
 
+-- Text that can be written directly ---------------------------------------------------------
+
+select tests.logout();
+update public.users set description = repeat('x', 5000) where id = '00000000-0000-0000-0000-0000000000a5';
+select tests.act('a5');
+-- An old one that is too long may stay.
+select tests.expect_rows('update public.users set updated_at = now(), description = description where id = auth.uid()', 1);
+select tests.expect_error('update public.users set description = repeat(''y'', 4001) where id = auth.uid()', 'PT413', 'too long');
+select tests.expect_rows('update public.users set description = repeat(''y'', 4000) where id = auth.uid()', 1);
+select tests.expect_error('update public.users set avatar = repeat(''y'', 4001) where id = auth.uid()', 'PT413', 'too long');
+select tests.expect_error('update public.users set links = array[to_jsonb(repeat(''y'', 70000))] where id = auth.uid()', 'PT413', 'too long');
+select tests.expect_error('select public.create_project(''wordy'', repeat(''y'', 4001), false, '''')', 'PT413', 'too long');
+
 rollback;
