@@ -1,6 +1,9 @@
+import type { Metadata } from 'next';
 import { redirect } from 'next/navigation';
 import { createClient } from '@/utils/supabase/server';
 import { ResetPasswordForm } from './ResetPasswordForm';
+
+export const metadata: Metadata = { title: 'Choose a new password', robots: { index: false } };
 
 export default async function ResetPasswordPage() {
   // The emailed link goes through /auth/callback, which signs the user in.

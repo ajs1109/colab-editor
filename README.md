@@ -54,9 +54,11 @@ A real-time, GitHub-like collaborative code editor built with **Next.js**, **Sup
 
 ## 📸 Screenshots
 
-| Landing Page | Editor View | File Tree |
+| Live editor | Commit | Repository |
 |--------------|-------------|-----------|
-| ![Landing](./screenshots/landing.png) | ![Editor](./screenshots/editor.png) | ![Tree](./screenshots/tree.png) |
+| ![Two people's cursors in one file](./screenshots/editor-dark.webp) | ![The lines a commit changed](./screenshots/commit-dark.webp) | ![Files and README of a repository](./screenshots/repo-dark.webp) |
+
+Taken from the running app by `scripts/screenshots.mjs`, which also makes the pictures of the landing page.
 
 ---
 

@@ -1,9 +1,12 @@
+import type { Metadata } from 'next';
 import CommitHistory from '@/components/repo/CommitHistory';
 import { parsePage } from '@/components/repo/history';
 import { decodeParam, openRepo, orNotFound } from '@/server/access';
 import { getCommits } from '@/server/commits';
 import { getProject } from '@/server/projects';
 import RepositoryLayout from '../repoLayout';
+
+export const metadata: Metadata = { title: 'Commits' };
 
 const PAGE_SIZE = 20;
 

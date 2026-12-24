@@ -11,7 +11,7 @@ import { InviteAnswer } from '../InviteAnswer';
 import { SwitchAccount } from './SwitchAccount';
 
 export const metadata: Metadata = {
-  title: 'Invitation - Colab Editor',
+  title: 'Invitation',
   robots: { index: false },
 };
 

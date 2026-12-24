@@ -10,7 +10,7 @@ import { createClient } from '@/utils/supabase/server';
 import { InviteAnswer } from './InviteAnswer';
 import { LeaveButton } from './LeaveButton';
 
-export const metadata: Metadata = { title: 'Invitations - Colab Editor' };
+export const metadata: Metadata = { title: 'Invitations', robots: { index: false } };
 
 const rowStyles = 'flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between';
 const listStyles = 'list-none divide-y divide-border rounded-lg border border-border';

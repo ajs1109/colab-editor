@@ -20,9 +20,9 @@ const findProfile = cache((username: string) => getPublicProfile(decodeParam(use
 
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const found = await findProfile((await params).username);
-  if (found.status !== 'found') return {};
+  if (found.status !== 'found') return { title: 'User not found' };
   const { name, description } = found.profile;
-  return { title: `${name} · Colab Editor`, description: description || `Projects of ${name}` };
+  return { title: name, description: description || `Projects of ${name}` };
 }
 
 // Open to signed-out visitors.

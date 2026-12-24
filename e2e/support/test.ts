@@ -72,7 +72,7 @@ export const test = base.extend<Fixtures>({
 
 async function prepare(context: BrowserContext, problems: string[]) {
   await stayLocal(context, problems);
-  context.on('weberror', (error) => problems.push(`uncaught: ${error.error().stack}`));
+  context.on('weberror', (error) => problems.push(`uncaught on ${error.page()?.url()}: ${error.error().stack}`));
   context.on('response', (response) => {
     if (response.status() >= 500) problems.push(`${response.status()} from ${response.url()}`);
   });

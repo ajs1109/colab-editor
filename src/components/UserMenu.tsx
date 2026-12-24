@@ -1,7 +1,7 @@
 'use client';
 import { useEffect, useState } from 'react';
 import {
-  CreditCard,
+  FolderGit2,
   LogOut,
   Mail,
   Plus,
@@ -19,16 +19,15 @@ import {
 import Link from 'next/link';
 import { Button } from './ui/button';
 import { UserAvatar } from './Avatar';
-import { useUserStore } from '@/stores/userStore';
 import { auth } from '@/utils/auth';
 import { usePathname, useRouter } from 'next/navigation';
 import { useToast } from './ui/use-toast';
 import { onInvitesChanged } from '@/app/invites/events';
 import { supabase } from '@/lib/apiClient';
-import type { User } from '@supabase/supabase-js';
+import type { Visitor } from './providers/visitor';
 
 interface UserMenuProps {
-  user: User;
+  user: Visitor;
 }
 
 /** How many invitations wait for an answer. Counted again on every navigation. */
@@ -58,9 +57,7 @@ export function UserMenu({ user }: UserMenuProps) {
   const router = useRouter();
   const { toast } = useToast();
   const invitations = usePendingInvitations(user.id);
-  // Remembered from the last visit, so make sure that it is this user's.
-  const stored = useUserStore((state) => state.user);
-  const profile = stored?.id === user.id ? stored : null;
+  const { profile } = user;
 
   const handleSignOut = async () => {
     try {
@@ -123,7 +120,7 @@ export function UserMenu({ user }: UserMenuProps) {
 
           <DropdownMenuItem asChild>
             <Link href="/projects" className="w-full cursor-pointer">
-              <CreditCard className="mr-2 h-4 w-4" />
+              <FolderGit2 className="mr-2 h-4 w-4" />
               <span>Projects</span>
             </Link>
           </DropdownMenuItem>

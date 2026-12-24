@@ -4,7 +4,7 @@ import { loadSettings } from '../load';
 import { InviteForm } from './InviteForm';
 import { MemberList } from './MemberList';
 
-export const metadata: Metadata = { title: 'Members - Colab Editor' };
+export const metadata: Metadata = { title: 'Members', robots: { index: false } };
 
 export default async function MembersPage({
   params,
