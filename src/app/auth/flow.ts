@@ -8,9 +8,7 @@ export const RESET_PASSWORD_PATH = '/auth/reset-password';
 
 /** The `next` query parameter as a same-origin path that is safe to redirect to. */
 export function authNextPath(next: string | string[] | null | undefined): string {
-  const path = safeRedirectPath(Array.isArray(next) ? next[0] : next, DEFAULT_NEXT);
-  // URL parsers drop tabs and newlines, so "/\t/evil.com" would become "//evil.com".
-  return /[\u0000-\u001f\u007f\\]/.test(path) ? DEFAULT_NEXT : path;
+  return safeRedirectPath(Array.isArray(next) ? next[0] : next, DEFAULT_NEXT);
 }
 
 /** `path` carrying `next` along, left out when it is just the default. */

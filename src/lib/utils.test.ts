@@ -6,7 +6,7 @@ describe('safeRedirectPath', () => {
     expect(safeRedirectPath('/a/b')).toBe('/a/b');
   });
 
-  it.each([null, undefined, '', 'https://x', '//evil.com', '/\\evil.com'])('rejects %j', (next) => {
+  it.each([null, undefined, '', 'https://x', '//evil.com', '/\\evil.com', '/\t/evil.com', '/\n/evil.com', '/a\\b'])('rejects %j', (next) => {
     expect(safeRedirectPath(next)).toBe('/projects');
   });
 

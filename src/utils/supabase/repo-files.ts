@@ -215,6 +215,27 @@ export async function getFileAtLatestCommit(
   return files.find((file) => file.path === target && file.type === 'file') ?? null;
 }
 
+/** Returns one file with its content as of `commitId` (default: latest commit), or null. */
+export async function getFileAtCommit(
+  supabase: SupabaseClient,
+  projectId: string,
+  path: string,
+  commitId?: string
+): Promise<RepoFile | null> {
+  const { data, error } = await supabase.rpc('file_at_commit', {
+    p_project_id: projectId,
+    p_path: normalizePath(path),
+    p_commit_id: commitId ?? null,
+  });
+  if (error) {
+    const status = /^PT(\d{3})$/.exec(error.code ?? '')?.[1];
+    throw new RepoError(error.message, status ? Number(status) : 500);
+  }
+  const file = data?.[0];
+  if (!file || file.type !== 'file') return null;
+  return { ...file, content: file.content ?? '', is_directory: false };
+}
+
 /** Loads file contents by hash. Hashes that don't exist (or aren't readable) are left out. */
 export async function getBlobContents(
   supabase: SupabaseClient,

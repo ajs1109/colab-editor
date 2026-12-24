@@ -53,6 +53,8 @@ begin
 end
 $$;
 
+-- These fixtures write public.users themselves, so skip the trigger from 0005.
+alter table auth.users disable trigger user;
 insert into auth.users (id, email)
 select ('00000000-0000-0000-0000-0000000000a' || n)::uuid, 'user' || n || '@example.com'
   from generate_series(1, 7) n;
