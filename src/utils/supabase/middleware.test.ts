@@ -67,3 +67,10 @@ it('treats a missing profile row as having no username', async () => {
     `http://localhost/profile/setup?next=${encodeURIComponent('/ada/repo?a=1')}`
   );
 });
+
+it('tells the page its path, whatever the client claims', async () => {
+  const response = await updateSession(
+    new NextRequest('http://localhost/ada/repo/commits?page=2', { headers: { 'x-request-path': '/evil' } })
+  );
+  expect(response.headers.get('x-middleware-request-x-request-path')).toBe('/ada/repo/commits?page=2');
+});

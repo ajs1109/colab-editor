@@ -4,8 +4,10 @@
 // always been checked before anything is loaded. Row-level security backs this up.
 import 'server-only';
 
-import { notFound } from 'next/navigation';
+import { headers } from 'next/headers';
+import { notFound, redirect } from 'next/navigation';
 import type { SupabaseClient } from '@supabase/supabase-js';
+import { REQUEST_PATH_HEADER } from '@/utils/request-path';
 import { createClient } from '@/utils/supabase/server';
 import { getRepoAccess, RepoError, type RepoAccess } from '@/utils/supabase/repo-files';
 
@@ -25,13 +27,33 @@ export async function openRepo(username: string, repo: string): Promise<OpenRepo
   return { supabase, access };
 }
 
-/** For pages: shows the 404 page if `promise` fails with a RepoError 404. */
+/** The present name of whoever gave up `oldName`, or null. Also null while someone has it. */
+export async function currentUsername(supabase: SupabaseClient, oldName: string): Promise<string | null> {
+  const { data, error } = await supabase.rpc('current_username', { p_old_name: oldName });
+  // Without the answer the visitor gets the 404 page they would have got anyway.
+  if (error) console.error('Could not look up an old username:', error.message);
+  return data || null;
+}
+
+/** `path` with its first segment, a username, replaced; the rest and the query are kept. */
+export function withUsername(path: string, username: string): string {
+  return `/${encodeURIComponent(username)}${path.replace(/^\/[^/?]*/, '')}`;
+}
+
+/**
+ * For repository pages: if `promise` fails with a RepoError 404, shows the 404 page, or
+ * goes to the same page under the owner's present name if the address has an old one.
+ */
 export async function orNotFound<T>(promise: Promise<T>): Promise<T> {
   try {
     return await promise;
   } catch (error) {
-    if (error instanceof RepoError && error.status === 404) notFound();
-    throw error;
+    if (!(error instanceof RepoError && error.status === 404)) throw error;
+    const path = (await headers()).get(REQUEST_PATH_HEADER);
+    const current = path && (await currentUsername(await createClient(), decodeParam(path.split(/[/?]/)[1])));
+    // Not permanent: browsers would remember it even after someone else takes the name.
+    if (path && current) redirect(withUsername(path, current));
+    notFound();
   }
 }
 

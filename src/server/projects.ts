@@ -74,39 +74,92 @@ export async function listFiles(
   return files.map(({ content: _content, ...file }) => file);
 }
 
-const PROJECT_COLUMNS = 'id, name, description, created_by, created_at, updated_at, closed, is_public';
+/** A project as shown in lists. */
+export interface ProjectSummary {
+  id: string;
+  name: string;
+  description: string;
+  is_public: boolean;
+  closed: boolean;
+  created_at: string;
+  /** The last commit or change of the settings. */
+  active_at: string;
+  /** The name is null for an account without a username; its projects have no address. */
+  owner: { id: string; name: string | null };
+}
 
-/** The projects the signed-in user owns, then those they are a member of. */
-export async function getMyProjects(): Promise<IProject[]> {
+export interface MyProject extends ProjectSummary {
+  role: 'owner' | 'admin' | 'write' | 'read';
+}
+
+const SUMMARY_COLUMNS =
+  'id, name, description, created_by, created_at, updated_at, closed, is_public, head:head_commit_id (committed_at)';
+
+function toSummary(row: any, owner: ProjectSummary['owner']): ProjectSummary {
+  const dates = [row.created_at, row.updated_at, row.head?.committed_at].filter(Boolean);
+  return {
+    id: row.id,
+    name: row.name ?? '',
+    description: row.description ?? '',
+    is_public: !!row.is_public,
+    closed: !!row.closed,
+    created_at: row.created_at,
+    active_at: dates.reduce((a, b) => (Date.parse(b) > Date.parse(a) ? b : a), row.created_at),
+    owner,
+  };
+}
+
+const byActivity = (a: ProjectSummary, b: ProjectSummary) =>
+  Date.parse(b.active_at) - Date.parse(a.active_at) || a.name.localeCompare(b.name);
+
+/** The projects the signed-in user owns or is a member of, most recently active first. */
+export async function getMyProjects(): Promise<MyProject[]> {
   const supabase = await createClient();
   const {
     data: { user },
   } = await supabase.auth.getUser();
   if (!user) return [];
 
-  const [owned, shared] = await Promise.all([
-    supabase
-      .from('projects')
-      .select(PROJECT_COLUMNS)
-      .eq('created_by', user.id)
-      .order('created_at', { ascending: false }),
+  const [owned, memberships] = await Promise.all([
+    supabase.from('projects').select(SUMMARY_COLUMNS).eq('created_by', user.id),
     supabase
       .from('project_members')
-      .select(`project:projects (${PROJECT_COLUMNS})`)
+      .select(`role, project:projects (${SUMMARY_COLUMNS})`)
       .eq('user_id', user.id)
-      .eq('invitationStatus', 'accepted')
-      .order('created_at', { ascending: false }),
+      .eq('invitationStatus', 'accepted'),
   ]);
   if (owned.error) throw owned.error;
-  if (shared.error) throw shared.error;
+  if (memberships.error) throw memberships.error;
 
-  const sharedProjects = (shared.data as unknown as { project: IProject | null }[])
-    .map(({ project }) => project)
+  const shared = (memberships.data as unknown as { role: MyProject['role']; project: any }[])
     // Owners have a membership row too.
-    .filter((project): project is IProject => !!project && project.created_by !== user.id);
+    .filter(({ project }) => project && project.created_by !== user.id);
 
-  return [...(owned.data as unknown as IProject[]), ...sharedProjects].map((project) => ({
-    ...project,
-    description: project.description ?? '',
-  }));
+  const ownerIds = [user.id, ...shared.map(({ project }) => project.created_by as string)];
+  const owners = await supabase
+    .from('users')
+    .select('id, name')
+    .in('id', Array.from(new Set(ownerIds)));
+  if (owners.error) throw owners.error;
+  const names = new Map((owners.data ?? []).map(({ id, name }) => [id, name as string | null]));
+  const owner = (id: string) => ({ id, name: names.get(id) ?? null });
+
+  return [
+    ...(owned.data ?? []).map((row) => ({ ...toSummary(row, owner(user.id)), role: 'owner' as const })),
+    ...shared.map(({ role, project }) => ({ ...toSummary(project, owner(project.created_by)), role })),
+  ].sort(byActivity);
+}
+
+/**
+ * The projects of a user that the visitor may read, most recently active first. Row-level
+ * security leaves the others out.
+ */
+export async function getProjectsOf(owner: { id: string; name: string }): Promise<ProjectSummary[]> {
+  const supabase = await createClient();
+  const { data, error } = await supabase
+    .from('projects')
+    .select(SUMMARY_COLUMNS)
+    .eq('created_by', owner.id);
+  if (error) throw error;
+  return (data ?? []).map((row) => toSummary(row, { id: owner.id, name: owner.name })).sort(byActivity);
 }

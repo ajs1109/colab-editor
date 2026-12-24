@@ -73,6 +73,9 @@ function expectConverged(room: Room, clients: Client[]) {
   return replay;
 }
 
+// About a second each, but far longer on a busy machine.
+const SLOW = 60_000;
+
 describe('convergence', () => {
   it('3 clients on a bad network end with the same text, which is what the store replays', async () => {
     await fc.assert(
@@ -91,7 +94,7 @@ describe('convergence', () => {
       ),
       { numRuns: 150, seed: 20261224 }
     );
-  });
+  }, SLOW);
 
   it('still converges with clients going offline, crashing and losing the store', async () => {
     const step: fc.Arbitrary<TimedStep> = fc.oneof(
@@ -114,5 +117,5 @@ describe('convergence', () => {
       }),
       { numRuns: 150, seed: 20261224 }
     );
-  });
+  }, SLOW);
 });

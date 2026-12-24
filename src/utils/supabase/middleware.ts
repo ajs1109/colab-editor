@@ -1,10 +1,14 @@
 import { createServerClient } from '@supabase/ssr';
 import { NextResponse, type NextRequest } from 'next/server';
+import { REQUEST_PATH_HEADER } from '@/utils/request-path';
 import { decideRoute, needsUsernameLookup } from './route-access';
+
 
 /** Refreshes the session cookies and applies the rules in route-access.ts. */
 export async function updateSession(request: NextRequest) {
   const { pathname, search } = request.nextUrl;
+  // Always set, so that it can't be supplied from outside.
+  request.headers.set(REQUEST_PATH_HEADER, pathname + search);
   let passThrough = NextResponse.next({ request });
   // Set when Supabase refreshed or cleared the session. Whatever we answer has to carry
   // it, or the browser keeps a refresh token that has already been used.

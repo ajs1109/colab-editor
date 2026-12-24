@@ -52,6 +52,7 @@ select tests.expect_rows('update public.projects set description = ''hi'' where 
 -- Member roles and one row per person and project.
 select tests.expect_error(
   'update public.project_members set role = ''owner'' where user_id = ''00000000-0000-0000-0000-0000000000a4''', '23514', 'project_members_role_check');
+select tests.logout();
 select tests.expect_error(
   'insert into public.project_members (project_id, user_id, role, "invitationStatus")
    values (''00000000-0000-0000-0000-0000000000b1'', ''00000000-0000-0000-0000-0000000000a4'', ''admin'', ''invited'')',

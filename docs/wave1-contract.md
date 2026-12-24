@@ -252,7 +252,7 @@ The hosted DB has real rows. Migrations must not fail on them, nor silently chan
 
 `npm test`, `npm run typecheck`, `npm run lint` (no errors), `npm run test:db`, and
 `npx next build` with placeholder env (`NEXT_PUBLIC_SUPABASE_URL=https://x.supabase.co`,
-`NEXT_PUBLIC_SUPABASE_ANON_KEY=x`, `NEXT_PUBLIC_SUPABASE_STORAGE_URL=https://x`,
+`NEXT_PUBLIC_SUPABASE_ANON_KEY=x`,
 `RESEND_API_KEY=re_placeholder`). Run test, lint, typecheck and
 `test:db` at the same time, then the build: typecheck fails if `next build` is rewriting
 `.next/types` meanwhile. Set `PGTEST_PORT` to
