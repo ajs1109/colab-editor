@@ -26,6 +26,18 @@ const WHY_LOCKED: Record<LockReason, string> = {
   missing: 'This repository is not available any more.',
 };
 
+/** What a file gets back when it is opened again on the same page. */
+export interface FileMemory {
+  /** The commit message as typed so far. */
+  message: string;
+  /** Cursor and scroll position. */
+  place: Monaco.editor.ICodeEditorViewState | null;
+  /** Put the cursor into the text as soon as it is there. */
+  takeFocus: boolean;
+  /** While the text is shown. */
+  editor: Monaco.editor.IStandaloneCodeEditor | null;
+}
+
 interface CodeEditorProps {
   monaco: MonacoState;
   session: FileSession | null;
@@ -35,15 +47,15 @@ interface CodeEditorProps {
   /** Shown until the session is there. */
   fallbackText: string;
   fontSize: number;
+  memory: FileMemory;
   nameOf: (user: CollabUser) => string;
 }
 
 /** The text of a file session: the live draft if there is one, else the committed version. */
-export function CodeEditor({ monaco: { monaco, status }, session, view, projectId, path, fallbackText, fontSize, nameOf }: CodeEditorProps) {
+export function CodeEditor({ monaco: { monaco, status }, session, view, projectId, path, fallbackText, fontSize, memory, nameOf }: CodeEditorProps) {
   const host = useRef<HTMLDivElement>(null);
   const [editor, setEditor] = useState<Monaco.editor.IStandaloneCodeEditor | null>(null);
   const binding = useRef<MonacoBinding | null>(null);
-  const viewState = useRef<Monaco.editor.ICodeEditorViewState | null>(null);
   const { resolvedTheme } = useTheme();
   const darkTheme = useCodeEditorStore((state) => state.theme);
   const theme = useEditorTheme(monaco, resolvedTheme === 'light' ? 'vs' : darkTheme);
@@ -60,9 +72,10 @@ export function CodeEditor({ monaco: { monaco, status }, session, view, projectI
     setEditor(created);
     return () => {
       setEditor(null);
+      memory.place = created.saveViewState() ?? memory.place;
       created.dispose();
     };
-  }, [monaco]);
+  }, [monaco, memory]);
 
   // A model never outlives its binding: without it, Monaco's own undo would take over again.
   useEffect(() => {
@@ -85,15 +98,22 @@ export function CodeEditor({ monaco: { monaco, status }, session, view, projectI
       session?.setEditor(binding.current);
     }
     // A new draft, or the draft after the committed text: stay where the user was.
-    if (viewState.current) editor.restoreViewState(viewState.current);
+    if (memory.place) editor.restoreViewState(memory.place);
+    if (memory.takeFocus) editor.focus();
+    memory.takeFocus = false;
+    memory.editor = editor;
     return () => {
-      viewState.current = editor.saveViewState();
+      memory.editor = null;
+      // The next model may follow at once, but the focus goes with this one.
+      memory.takeFocus = editor.hasTextFocus();
+      // Null if the editor is already gone.
+      memory.place = editor.saveViewState() ?? memory.place;
       session?.setEditor(null);
       binding.current?.destroy();
       binding.current = null;
       model.dispose();
     };
-  }, [monaco, editor, live, session, projectId, path]);
+  }, [monaco, editor, live, session, projectId, path, memory]);
 
   useEffect(() => {
     const model = editor?.getModel();

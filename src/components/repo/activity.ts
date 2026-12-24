@@ -40,7 +40,7 @@ export async function loadDrafts(supabase: Pick<SupabaseClient, 'rpc'>, projectI
  * Who is editing what, from what the channel claims: only people who can write, with the name
  * and avatar the server gave us, and only files that exist. In the order of `files`.
  */
-export function whoEdits(claims: Editing[], writers: Person[], files: RepoFile[]): { person: Person; path: string }[] {
+export function whoEdits(claims: Editing[], writers: Person[], files: Pick<RepoFile, 'path' | 'type'>[]): { person: Person; path: string }[] {
   if (!claims.length) return [];
   const people = new Map(writers.map((person) => [person.id, person]));
   const byPath = new Map<string, Person[]>();
