@@ -1,5 +1,9 @@
 # Colab Editor — Roadmap to v1.0
 
+> **Historical.** The plan for version 1.0, from December 2026, with the decisions taken on the way. Dates, file names
+> and task states aren't kept up to date. What is true now: [ARCHITECTURE.md](ARCHITECTURE.md), including known gaps. Releasing:
+> [LAUNCH.md](LAUNCH.md). Ideas for later are under "Stretch".
+
 > Single source of truth for finishing the project. Every task below is written so a
 > subagent can pick it up alone: it lists the files it owns, its dependencies and its
 > acceptance criteria. **Agents must stay inside their "Owns" list** so parallel work

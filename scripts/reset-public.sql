@@ -1,6 +1,6 @@
 -- !! DELETES EVERYTHING IN SCHEMA "public". Only for going back to a backup. !!
 --
--- Empties the database of this app before a backup is loaded: docs/LAUNCH.md, "The way back".
+-- Empties the database of this app before a backup is loaded: docs/LAUNCH.md, part D.
 -- Accounts (schema auth) and uploaded files stay. Always run it together with the restore, in one
 -- transaction (psql --single-transaction), so that nothing is lost if the restore fails.
 

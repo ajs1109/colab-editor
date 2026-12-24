@@ -1,5 +1,5 @@
 -- Looks for things in the database that would stop the migrations, break the new version of
--- the site, or leave a hole in its protection. How to use it: docs/LAUNCH.md, step 4.
+-- the site, or leave a hole in its protection. How to use it: docs/LAUNCH.md, part B2.
 --
 -- It only reads. The whole script is one SELECT, so it can be pasted into the Supabase SQL
 -- editor, which shows its result as a table. From a terminal:

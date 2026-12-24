@@ -3,7 +3,7 @@
 --
 -- The limits that 0009 sets fit the Pro plan: a single account could fill a Free database, and
 -- Supabase then makes it read-only for everyone. Even with these, about five accounts that
--- each use their full 100 MB are enough, so watch the size (docs/LAUNCH.md, "The first days").
+-- each use their full 100 MB are enough, so watch the size (docs/LAUNCH.md, part E).
 --
 -- After moving to Pro, run the update at the end of this file instead.
 
