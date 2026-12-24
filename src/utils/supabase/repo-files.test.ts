@@ -247,6 +247,53 @@ describe('createCommit: base commit', () => {
   });
 });
 
+describe('createCommit: live drafts', () => {
+  const setup = async () => {
+    const repo = setupRepo();
+    await repo.commit([file('a', '1')]);
+    const commit = (extra: Partial<Parameters<typeof createCommit>[1]>) =>
+      createCommit(repo.client, {
+        projectId: PROJECT,
+        message: 'm',
+        changes: [{ action: 'update', path: 'a', content: '2' }],
+        ...extra,
+      });
+    const sent = () => {
+      const { p_docs, p_force } = repo.rpc.mock.calls.filter(([name]) => name === 'create_commit').at(-1)![1] as any;
+      return { p_docs, p_force };
+    };
+    return { repo, commit, sent };
+  };
+
+  it('passes the saved drafts on, with their paths as stored', async () => {
+    const { commit, sent } = await setup();
+    await commit({ docs: [{ path: '/a', generation: 2, seq: 7, extra: 1 } as any], force: true });
+    expect(sent()).toEqual({ p_docs: [{ path: 'a', generation: 2, seq: 7 }], p_force: true });
+    await commit({ changes: [file('b')] });
+    expect(sent()).toEqual({ p_docs: null, p_force: false });
+  });
+
+  it.each([
+    ['stale parent commit', null, { code: 'stale_parent', paths: undefined }],
+    ['file has unsaved live edits', '["a","b/c"]', { code: 'live_edits', paths: ['a', 'b/c'] }],
+    ['stale generation', '["a"]', { code: 'stale_generation', paths: ['a'] }],
+    ['stale generation', 'not json', { code: 'stale_generation', paths: [] }],
+  ])('tells conflicts apart: %s (%s)', async (message, details, expected) => {
+    const { repo, commit } = await setup();
+    repo.rpc.mockImplementation(((name: string, args: any, opts: any) =>
+      name === 'create_commit'
+        ? Promise.resolve({ data: null, error: { code: 'PT409', message, details } })
+        : repo.realRpc(name, args, opts)) as any);
+    const error = await commit({}).catch((e) => e);
+    expect({ status: error.status, code: error.code, paths: error.paths }).toEqual({ status: 409, ...expected });
+  });
+
+  it('gives other conflicts no code', async () => {
+    const { commit } = await setup();
+    await expect(commit({ changes: [file('a')] })).rejects.toMatchObject({ status: 409, code: undefined });
+  });
+});
+
 describe('createCommit: limits', () => {
   const MB = 1_048_576;
   const segment = 'é'.repeat(127); // 254 bytes
