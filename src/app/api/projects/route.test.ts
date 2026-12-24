@@ -95,6 +95,8 @@ describe('POST /api/projects', () => {
     ['PT400', 400],
     ['PT401', 401],
     ['PT409', 409],
+    ['PT413', 413],
+    ['PT429', 429],
   ])('maps RPC error %s to %i without its raw message', async (code, status) => {
     rpc.mockResolvedValue({ data: null, error: { code, message: 'raw db text' } });
     const res = await post(valid);

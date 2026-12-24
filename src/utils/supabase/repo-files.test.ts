@@ -408,6 +408,23 @@ describe('getRepoAccess', () => {
     expect(await getRepoAccess(client, 'Ada', 'Repo')).toMatchObject({ projectId: PROJECT, permissions: { admin: true } });
     await expect(getRepoAccess(client, 'bob', 'Repo')).rejects.toMatchObject({ status: 404 });
   });
+
+  it('ignores the case of the repository name, and takes no wildcards', async () => {
+    const { client } = createFakeSupabase({
+      tables: {
+        users: [{ id: 'u1', name: 'ada' }],
+        projects: [
+          { id: 'other', created_by: 'u1', name: 'MyXrepo', is_public: true },
+          { id: PROJECT, created_by: 'u1', name: 'My_Repo', is_public: true },
+        ],
+      },
+    });
+    (client as any).auth = { getUser: async () => ({ data: { user: null } }) };
+    expect(await getRepoAccess(client, 'ada', 'my_repo')).toMatchObject({ projectId: PROJECT, name: 'My_Repo' });
+    for (const name of ['my%', 'my*', '*', '%', 'my_rep_', '\\', '']) {
+      await expect(getRepoAccess(client, 'ada', name)).rejects.toMatchObject({ status: 404 });
+    }
+  });
 });
 
 describe('countLineChanges', () => {

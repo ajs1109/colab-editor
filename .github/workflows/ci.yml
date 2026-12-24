@@ -44,3 +44,36 @@ jobs:
           fi
           echo "PG_BIN=/usr/lib/postgresql/16/bin" >> "$GITHUB_ENV"
       - run: bash scripts/db-test.sh
+
+  e2e:
+    name: End-to-end tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      NEXT_TELEMETRY_DISABLED: 1
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Ensure PostgreSQL 16 binaries
+        run: |
+          if [ ! -x /usr/lib/postgresql/16/bin/initdb ]; then
+            sudo apt-get update
+            sudo apt-get install -y postgresql-16
+          fi
+          echo "PG_BIN=/usr/lib/postgresql/16/bin" >> "$GITHUB_ENV"
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/colab-local-stack
+          key: local-stack-${{ hashFiles('scripts/local-stack/lib/binaries.mjs') }}
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - run: npm run test:stack
+      - run: npm run test:e2e
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: playwright-report
+          path: playwright-report

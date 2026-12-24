@@ -97,6 +97,7 @@ describe('PATCH /api/profile', () => {
     ['23505', 'users_name_key', 409, /taken/],
     ['PT409', 'username was given up recently and is on hold', 409, /recently/],
     ['PT409', 'username is reserved', 409, /reserved/],
+    ['PT429', 'raw text', 429, /too many times recently/],
     ['42501', 'secret detail', 500, /^Internal server error$/],
   ])('explains database error %s (%s)', async (code, message, status, text) => {
     updateError = { code, message };

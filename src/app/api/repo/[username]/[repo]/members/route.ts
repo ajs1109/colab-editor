@@ -52,7 +52,7 @@ export async function POST(
         PT409: byEmail
           ? 'This address has already been invited'
           : 'This person is already a member or has already been invited',
-        PT429: 'You have sent too many invitations. Try again later.',
+        PT429: 'Too many invitations have been sent. Try again later.',
       });
     }
 
@@ -68,7 +68,7 @@ export async function POST(
         projectId: access.projectId,
         inviter: inviter.data?.name ?? null,
         owner: owner.data?.name ?? null,
-        project: repo,
+        project: access.name,
       });
     }
     return NextResponse.json({ id, email: result }, { status: 201 });

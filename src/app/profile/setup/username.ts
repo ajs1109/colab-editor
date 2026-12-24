@@ -1,6 +1,6 @@
 // Username rules, for /profile/setup, the profile page and PATCH /api/profile. The database
-// enforces the same rules (docs/wave1-contract.md, "Names", and 0006_storage.sql); this
-// only gives quicker, friendlier answers.
+// enforces the same rules (docs/wave1-contract.md, "Names", 0006_storage.sql and
+// 0009_limits.sql); this only gives quicker, friendlier answers.
 import type { SupabaseClient } from '@supabase/supabase-js';
 
 export const USERNAME_RULES =
@@ -10,6 +10,8 @@ const TAKEN = 'This username is already taken.';
 const RESERVED = 'This username is reserved. Please choose another one.';
 const ON_HOLD =
   'Someone else gave up this username recently, so it is not available yet. Please choose another one.';
+const TOO_MANY_CHANGES =
+  'You have changed your username too many times recently. You can change it again within 30 days.';
 
 export function normalizeUsername(input: string): string {
   return input.trim().toLowerCase();
@@ -56,6 +58,8 @@ export function usernameDatabaseError(error: {
       return { status: 409, error: error.message.includes('on hold') ? ON_HOLD : RESERVED };
     case 'PT400':
       return { status: 400, error: `This username is not valid. Use ${USERNAME_RULES}` };
+    case 'PT429':
+      return { status: 429, error: TOO_MANY_CHANGES };
     default:
       return null;
   }

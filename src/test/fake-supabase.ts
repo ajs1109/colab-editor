@@ -1,7 +1,7 @@
 // In-memory stand-in for the supabase-js query builder, for unit tests.
 //
 // Supports only what our server code uses: from(table) with select / insert / delete,
-// eq / in filters, order, range, single / maybeSingle, and awaiting the builder.
+// eq / ilike / in filters, order, range, single / maybeSingle, and awaiting the builder.
 // rpc() has simple versions of the functions in 0004 and 0007 that repo-files.ts calls.
 // They skip permissions, limits, path rules and live drafts (p_docs, p_force), which
 // supabase/tests/2x_* and 4x_* cover.
@@ -15,6 +15,7 @@
 
 import { createHash } from 'node:crypto';
 import type { SupabaseClient } from '@supabase/supabase-js';
+import { ilike } from './ilike';
 
 export type Row = Record<string, any>;
 export type FakeDb = Record<string, Row[]>;
@@ -72,6 +73,10 @@ export function createFakeSupabase(options: FakeSupabaseOptions = {}) {
       select: () => builder,
       eq(col: string, value: any) {
         filters.push((r) => r[col] === value);
+        return builder;
+      },
+      ilike(column: string, pattern: string) {
+        filters.push((row) => ilike(row[column], pattern));
         return builder;
       },
       in(col: string, values: any[]) {
