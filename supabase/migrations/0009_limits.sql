@@ -560,13 +560,37 @@ begin
 end
 $$;
 
--- 9. Who may call them ---------------------------------------------------------------
+-- 9. Text that can be written directly ------------------------------------------------
+-- The app allows far less; this only stops megabytes from being put into a profile or a
+-- description through the API. Triggers rather than constraints: those would also refuse
+-- unrelated changes to old rows that are longer.
+
+create or replace function public.limit_text() returns trigger
+language plpgsql security definer set search_path = '' as $$
+begin
+  if auth.uid() is not null and octet_length(to_jsonb(new) ->> tg_argv[0]) > tg_argv[1]::integer
+     and (tg_op = 'INSERT' or to_jsonb(new) -> tg_argv[0] is distinct from to_jsonb(old) -> tg_argv[0]) then
+    raise exception 'This text is too long.' using errcode = 'PT413';
+  end if;
+  return new;
+end
+$$;
+create or replace trigger limit_user_description before update of description on public.users
+  for each row execute function public.limit_text('description', '4000');
+create or replace trigger limit_user_links before update of links on public.users
+  for each row execute function public.limit_text('links', '65536');
+create or replace trigger limit_user_avatar before update of avatar on public.users
+  for each row execute function public.limit_text('avatar', '4000');
+create or replace trigger limit_project_description before insert or update of description on public.projects
+  for each row execute function public.limit_text('description', '4000');
+
+-- 10. Who may call them ---------------------------------------------------------------
 
 revoke all on function
   public.limit_max(text), public.check_rate(text, text, text, bigint), public.clean_rate_counters(),
   public.mailbox_key(text), public.limit_projects(), public.limit_commits(), public.count_blob(),
   public.limit_storage(), public.limit_username_changes(), public.can_add_avatar(),
-  public.track_draft(), public.limit_drafts(), public.collab_spend(uuid, text, bigint, integer),
+  public.limit_text(), public.track_draft(), public.limit_drafts(), public.collab_spend(uuid, text, bigint, integer),
   public.invite_member(uuid, text, text, text),
   public.collab_push(uuid, text, integer, text),
   public.collab_compact(uuid, text, integer, text, bigint)

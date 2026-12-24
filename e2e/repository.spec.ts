@@ -17,10 +17,10 @@ test('create a file, edit and commit it, and see the change in the history', asy
   const editor = new EditorPage(page);
   await editor.ready();
   await expect(editor.commitButton()).toBeDisabled();
-  await editor.append('alpha');
+  await editor.append('alpha\n');
   await editor.commit('Write the first line');
   await expect(editor.commitButton()).toBeDisabled();
-  await editor.append('\nbeta');
+  await editor.append('beta');
   await editor.commit('Write the second line');
 
   await visit(page, path);
@@ -32,7 +32,7 @@ test('create a file, edit and commit it, and see the change in the history', asy
   await expect(history.commit('Initial commit')).toBeVisible();
   await expect(history.commit('Create file notes.txt')).toBeVisible();
   await history.openCommit('Write the second line');
-  await history.expectChange({ kind: 'modified', additions: 1, text: ['alpha', 'beta'] });
+  await history.expectChange({ kind: 'Modified', additions: 1, text: ['alpha', 'beta'] });
 });
 
 test('two people edit one file together', async ({ openAs }) => {

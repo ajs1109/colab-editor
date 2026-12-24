@@ -90,11 +90,11 @@ export const notFound = (page: Page) => page.getByText('This page could not be f
 export class RepoPage {
   constructor(readonly page: Page) {}
 
-  title = (owner: string, name: string) => this.page.getByRole('heading', { name: `${owner} / ${name}` });
-  // An entry of the file list. The text also occurs in the viewer's breadcrumb, so take the first.
-  entry = (name: string) => this.page.getByText(name, { exact: true }).first();
+  title = (owner: string, name: string) => 
+    this.page.getByRole('heading', { level: 1, name: new RegExp(`^${owner}.*${name}$`) });
+  entry = (name: string) => this.page.getByRole('region', { name: 'Files' }).getByText(name, { exact: true });
   /** The text of the opened file. */
-  content = () => this.page.locator('main pre');
+  content = () => this.page.getByLabel('File contents');
   editLink = () => this.page.getByRole('link', { name: 'Edit', exact: true });
   newButton = () => this.page.getByRole('button', { name: 'New', exact: true });
 
@@ -110,7 +110,9 @@ export class RepoPage {
 
   async openFile(name: string) {
     await this.entry(name).click();
-    await expect(this.content()).toBeVisible();
+    // Enabled once the file is loaded.
+    const viewer = this.page.getByRole('region', { name, exact: true });
+    await expect(viewer.getByRole('button', { name: 'Copy' })).toBeEnabled();
   }
 
   async openHistory() {
@@ -152,15 +154,10 @@ export class EditorPage {
 export class HistoryPage {
   constructor(readonly page: Page) {}
 
-  commit = (message: string) => this.page.getByText(message, { exact: true });
+  commit = (message: string) => this.page.getByRole('link', { name: message, exact: true });
 
   async openCommit(message: string) {
-    // The innermost block that has both the message and a link to the commit.
-    const entry = this.page
-      .locator('div', { has: this.commit(message) })
-      .filter({ has: this.page.getByRole('link', { name: /^[0-9a-f]{7}$/ }) })
-      .last();
-    await entry.getByRole('link', { name: /^[0-9a-f]{7}$/ }).click();
+    await this.commit(message).click();
     await expect(this.page.getByRole('heading', { name: message })).toBeVisible();
   }
 
@@ -168,6 +165,7 @@ export class HistoryPage {
   async expectChange({ kind, additions, text }: { kind: string; additions: number; text: string[] }) {
     await expect(this.page.getByText(kind, { exact: true })).toBeVisible();
     await expect(this.page.getByText(`+${additions}`, { exact: true }).first()).toBeVisible();
-    for (const line of text) await expect(this.page.getByText(line, { exact: true }).first()).toBeVisible();
+    const diff = this.page.getByRole('table', { name: /^Changes to/ });
+    for (const line of text) await expect(diff.getByText(line).first()).toBeVisible();
   }
 }
